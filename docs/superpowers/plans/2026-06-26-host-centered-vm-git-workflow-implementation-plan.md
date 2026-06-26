@@ -33,6 +33,9 @@
 - Create: `templates/knowledge-base/index.md`  
   Siemens wiki index template for `understand-knowledge`.
 
+- Create: `templates/knowledge-base/teamcenter-overview.md`  
+  Starter Siemens article with wikilinks for `understand-knowledge`.
+
 - Create: `templates/knowledge-base/log.md`  
   Siemens knowledge operation log template.
 
@@ -337,6 +340,8 @@ Create `templates/knowledge-base/index.md` with this content:
 
 ## Teamcenter
 
+[[teamcenter-overview]]
+
 ## Active Workspace
 
 ## BMIDE
@@ -348,12 +353,25 @@ Create `templates/knowledge-base/index.md` with this content:
 ## Support Cases
 ```
 
+Create `templates/knowledge-base/teamcenter-overview.md` with this content:
+
+```markdown
+# Teamcenter Overview
+
+Teamcenter is the core Siemens PLM platform.
+
+## Related Concepts
+
+- [[Active Workspace]]
+- [[BMIDE]]
+```
+
 Create `templates/knowledge-base/log.md` with this content:
 
 ```markdown
-# Knowledge Operation Log
+# Siemens Knowledge Operation Log
 
-## 2026-06-26
+## Initial Setup
 
 - Initialized Siemens common knowledge workspace.
 ```
@@ -363,7 +381,8 @@ Create `templates/knowledge-base/AGENTS.md` with this content:
 ```markdown
 # Siemens Knowledge Base Rules
 
-- Store immutable source documents under `raw` folders when source retention is allowed.
+- Store immutable source documents under `raw/` folders when source retention is allowed.
+- Add curated markdown articles before graph output is expected to be useful.
 - Write curated markdown articles with stable titles and wikilinks.
 - Keep customer-specific confidential details out of common Siemens articles.
 - Link support findings to the customer issue only when the content is reusable.
