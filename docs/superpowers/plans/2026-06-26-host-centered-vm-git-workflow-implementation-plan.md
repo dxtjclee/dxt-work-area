@@ -30,6 +30,9 @@
 - Create: `templates/module/README.md`  
   Module repository README template.
 
+- Create: `templates/module/.gitignore`
+  Module repository ignore template for local tool output and secrets.
+
 - Create: `templates/knowledge-base/index.md`  
   Siemens wiki index template for `understand-knowledge`.
 
@@ -95,10 +98,12 @@ Create `.gitignore` with this content:
 # Customer workspaces are generated locally; module source is tracked in nested repos.
 customers/**
 
+# Knowledge graph output
+**/.understand-anything/**
+
 # Siemens source documents can be large or restricted; track curated markdown by default
 siemens/manuals/**
 siemens/support_cases/raw/**
-siemens/.understand-anything/**
 !siemens/docs/
 !siemens/docs/**/*.md
 !siemens/knowledge_base/
@@ -241,6 +246,7 @@ git commit -m "chore: add root workflow configuration"
 - Create: `templates/customer/README.md`
 - Create: `templates/customer/.gitignore`
 - Create: `templates/module/README.md`
+- Create: `templates/module/.gitignore`
 - Create: `templates/knowledge-base/index.md`
 - Create: `templates/knowledge-base/log.md`
 - Create: `templates/knowledge-base/AGENTS.md`
@@ -319,7 +325,36 @@ Module: `{{MODULE_NAME}}`
 - Release tag format: `{{CUSTOMER_CODE}}-{{MODULE_NAME}}-release-YYYY-MM-DD-name`
 ```
 
-- [ ] **Step 5: Create Siemens knowledge base templates**
+- [ ] **Step 5: Create module `.gitignore` template**
+
+Create `templates/module/.gitignore` with this content:
+
+```gitignore
+# Local tool output
+.understand-anything/**
+docs/local-private/**
+
+# Local secrets
+*.secret.*
+*.key
+*.pfx
+*.jks
+.env
+.env.*
+
+# OS and editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/.ropeproject
+
+# Temporary files
+*.tmp
+*.bak
+*.orig
+```
+
+- [ ] **Step 6: Create Siemens knowledge base templates**
 
 Create `templates/knowledge-base/index.md` with this content:
 
@@ -376,7 +411,7 @@ Create `templates/knowledge-base/AGENTS.md` with this content:
 - Link support findings to the customer issue only when the content is reusable.
 ```
 
-- [ ] **Step 6: Validate template tokens**
+- [ ] **Step 7: Validate template tokens**
 
 Run:
 
@@ -388,7 +423,7 @@ Select-String -Path .\templates\knowledge-base\index.md -Pattern 'Teamcenter'
 
 Expected: each command returns at least one match.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 Run:
 

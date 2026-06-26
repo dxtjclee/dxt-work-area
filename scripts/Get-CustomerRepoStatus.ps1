@@ -12,10 +12,29 @@ if (-not $Root) {
     $Root = (Resolve-Path (Join-Path $scriptRoot '..')).Path
 }
 
+function Assert-SafeName {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Value,
+
+        [Parameter(Mandatory = $true)]
+        [string]$FieldName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value) -or [System.IO.Path]::IsPathRooted($Value) -or $Value -match '[\\/]' -or $Value -match '\.\.' -or $Value -notmatch '^[A-Za-z0-9._-]+$') {
+        throw "$FieldName must be a safe path segment: $Value"
+    }
+}
+
 $config = Get-Content -Path (Join-Path $Root 'config\customers.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $entry = $config.customers | Where-Object { $_.code -eq $Customer } | Select-Object -First 1
 if (-not $entry) {
     throw "Unknown customer '$Customer'."
+}
+
+Assert-SafeName -Value $entry.code -FieldName 'Customer code'
+foreach ($module in $entry.modules) {
+    Assert-SafeName -Value $module -FieldName 'Module name'
 }
 
 foreach ($module in $entry.modules) {

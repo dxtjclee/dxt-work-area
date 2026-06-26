@@ -73,21 +73,51 @@ function Invoke-Git {
     return $output
 }
 
+function Assert-SafeName {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Value,
+
+        [Parameter(Mandatory)]
+        [string]$FieldName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        throw "$FieldName is required."
+    }
+
+    if ([System.IO.Path]::IsPathRooted($Value) -or $Value -match '[\\/]' -or $Value -match '\.\.') {
+        throw "$FieldName must be a safe path segment: $Value"
+    }
+
+    if ($Value -notmatch '^[A-Za-z0-9._-]+$') {
+        throw "$FieldName contains unsupported characters: $Value"
+    }
+}
+
 $configPath = Join-Path $Root 'config/customers.json'
 if (-not (Test-Path $configPath)) {
     throw "Missing config file: $configPath"
 }
 
 $configRaw = Get-Content -Path $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$customerEntry = $configRaw.customers | Where-Object { $_.code -eq $Customer }
+$customerEntry = $configRaw.customers | Where-Object { $_.code -eq $Customer } | Select-Object -First 1
 if (-not $customerEntry) {
     throw "Unknown customer: $Customer"
 }
 
-$customerRoot = Join-Path (Join-Path $Root 'customers') $Customer
+Assert-SafeName -Value $customerEntry.code -FieldName 'Customer code'
+$moduleNames = [string[]]$customerEntry.modules
+foreach ($module in $moduleNames) {
+    Assert-SafeName -Value $module -FieldName 'Module name'
+}
+
+$customerRoot = Join-Path (Join-Path $Root 'customers') $customerEntry.code
 $readmeTemplate = Join-Path $Root 'templates/customer/README.md'
 $gitignoreTemplate = Join-Path $Root 'templates/customer/.gitignore'
 $moduleTemplate = Join-Path $Root 'templates/module/README.md'
+$moduleGitignoreTemplate = Join-Path $Root 'templates/module/.gitignore'
 
 $requiredDirs = @(
     (Join-Path $customerRoot 'baseline'),
@@ -108,7 +138,6 @@ foreach ($dir in $requiredDirs) {
     }
 }
 
-$moduleNames = [string[]]$customerEntry.modules
 $moduleList = ($moduleNames | ForEach-Object { "- $_" }) -join [Environment]::NewLine
 
 $customerReadmePath = Join-Path $customerRoot 'README.md'
@@ -117,7 +146,7 @@ if (-not (Test-Path $customerReadmePath)) {
         -TemplatePath $readmeTemplate `
         -TargetPath $customerReadmePath `
         -Tokens @{
-            CUSTOMER_CODE = $customer
+            CUSTOMER_CODE = $customerEntry.code
             CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
             MODULE_LIST = $moduleList
         }
@@ -140,10 +169,15 @@ foreach ($module in $moduleNames) {
             -TemplatePath $moduleTemplate `
             -TargetPath $moduleReadmePath `
             -Tokens @{
-                CUSTOMER_CODE = $customer
+                CUSTOMER_CODE = $customerEntry.code
                 CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
                 MODULE_NAME = $module
             }
+    }
+
+    $moduleGitignorePath = Join-Path $modulePath '.gitignore'
+    if (-not (Test-Path $moduleGitignorePath)) {
+        Copy-Item -Path $moduleGitignoreTemplate -Destination $moduleGitignorePath
     }
 
     if ($InitializeGit.IsPresent) {
@@ -151,8 +185,8 @@ foreach ($module in $moduleNames) {
         if (-not (Test-Path $gitDir)) {
             Invoke-Git -ArgumentList @('-C', $modulePath, 'init')
             Invoke-Git -ArgumentList @('-C', $modulePath, 'branch', '-M', 'main')
-            Invoke-Git -ArgumentList @('-C', $modulePath, 'add', 'README.md')
-            Invoke-Git -ArgumentList @('-C', $modulePath, 'commit', '-m', "docs: initialize $customer $module workspace")
+            Invoke-Git -ArgumentList @('-C', $modulePath, 'add', 'README.md', '.gitignore')
+            Invoke-Git -ArgumentList @('-C', $modulePath, 'commit', '-m', "docs: initialize $($customerEntry.code) $module workspace")
         }
     }
 }

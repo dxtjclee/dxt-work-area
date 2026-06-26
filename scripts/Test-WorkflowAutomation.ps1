@@ -19,6 +19,54 @@ function Assert-GitIgnored {
     }
 }
 
+function Assert-CommandFails {
+    param(
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$Command,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Label
+    )
+
+    $failed = $false
+    try {
+        & $Command
+    }
+    catch {
+        $failed = $true
+    }
+
+    if (-not $failed) {
+        throw "Expected command to fail: $Label"
+    }
+}
+
+function New-SmokeRoot {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SourceRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TargetRoot
+    )
+
+    New-Item -ItemType Directory -Path $TargetRoot -Force | Out-Null
+    Copy-Item -Path (Join-Path $SourceRoot '.gitignore') -Destination (Join-Path $TargetRoot '.gitignore')
+    Copy-Item -Path (Join-Path $SourceRoot 'templates') -Destination (Join-Path $TargetRoot 'templates') -Recurse
+    Copy-Item -Path (Join-Path $SourceRoot 'scripts') -Destination (Join-Path $TargetRoot 'scripts') -Recurse
+    New-Item -ItemType Directory -Path (Join-Path $TargetRoot 'config') -Force | Out-Null
+}
+
+$originalAuthorName = $env:GIT_AUTHOR_NAME
+$originalAuthorEmail = $env:GIT_AUTHOR_EMAIL
+$originalCommitterName = $env:GIT_COMMITTER_NAME
+$originalCommitterEmail = $env:GIT_COMMITTER_EMAIL
+
+$env:GIT_AUTHOR_NAME = 'DXT Smoke Test'
+$env:GIT_AUTHOR_EMAIL = 'dxt-smoke@example.invalid'
+$env:GIT_COMMITTER_NAME = 'DXT Smoke Test'
+$env:GIT_COMMITTER_EMAIL = 'dxt-smoke@example.invalid'
+
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dxt-workflow-test-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
@@ -28,6 +76,63 @@ try {
     Copy-Item -Path (Join-Path $Root 'templates') -Destination (Join-Path $tempRoot 'templates') -Recurse
     Copy-Item -Path (Join-Path $Root 'scripts') -Destination (Join-Path $tempRoot 'scripts') -Recurse
     git -C $tempRoot init | Out-Null
+
+    Assert-GitIgnored -Root $tempRoot -RelativePath '.understand-anything/root-graph.json'
+    Assert-GitIgnored -Root $tempRoot -RelativePath 'siemens/knowledge_base/.understand-anything/knowledge-graph.json'
+
+    $badCustomerRoot = Join-Path $tempRoot 'bad-customer-config'
+    New-SmokeRoot -SourceRoot $tempRoot -TargetRoot $badCustomerRoot
+    @'
+{
+  "customers": [
+    {
+      "code": "bad/escape",
+      "displayName": "Bad Customer",
+      "modules": ["awc"],
+      "launcher": "open-bad.cmd"
+    }
+  ]
+}
+'@ | Set-Content -Path (Join-Path $badCustomerRoot 'config\customers.json') -Encoding UTF8
+    Assert-CommandFails -Label 'customer code with path separator' -Command {
+        & (Join-Path $badCustomerRoot 'scripts\New-CustomerWorkspace.ps1') -Customer 'bad/escape' -Root $badCustomerRoot
+    }
+
+    $badModuleRoot = Join-Path $tempRoot 'bad-module-config'
+    New-SmokeRoot -SourceRoot $tempRoot -TargetRoot $badModuleRoot
+    @'
+{
+  "customers": [
+    {
+      "code": "badmodule",
+      "displayName": "Bad Module",
+      "modules": ["../escape"],
+      "launcher": "open-badmodule.cmd"
+    }
+  ]
+}
+'@ | Set-Content -Path (Join-Path $badModuleRoot 'config\customers.json') -Encoding UTF8
+    Assert-CommandFails -Label 'module name with path traversal' -Command {
+        & (Join-Path $badModuleRoot 'scripts\New-CustomerWorkspace.ps1') -Customer 'badmodule' -Root $badModuleRoot
+    }
+
+    $badLauncherRoot = Join-Path $tempRoot 'bad-launcher-config'
+    New-SmokeRoot -SourceRoot $tempRoot -TargetRoot $badLauncherRoot
+    @'
+{
+  "customers": [
+    {
+      "code": "badlauncher",
+      "displayName": "Bad Launcher",
+      "modules": ["awc"],
+      "launcher": "../open-bad.cmd"
+    }
+  ]
+}
+'@ | Set-Content -Path (Join-Path $badLauncherRoot 'config\customers.json') -Encoding UTF8
+    Assert-CommandFails -Label 'launcher name with path traversal' -Command {
+        & (Join-Path $badLauncherRoot 'scripts\Write-CustomerLaunchers.ps1') -Root $badLauncherRoot
+    }
 
     $customLauncherPath = Join-Path $tempRoot 'scripts\open-custom.cmd'
     Set-Content -Path $customLauncherPath -Value '@echo off
@@ -60,6 +165,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/release/smoke-release/manifest.json'
 
     $awcRepo = Join-Path $tempRoot 'customers\pulmuone\repo\awc'
+    Assert-GitIgnored -Root $awcRepo -RelativePath '.understand-anything/knowledge-graph.json'
+    Assert-GitIgnored -Root $awcRepo -RelativePath 'docs/local-private/secret.txt'
+    Assert-GitIgnored -Root $awcRepo -RelativePath '.env'
+
     $customerReadmePath = Join-Path $tempRoot 'customers\pulmuone\README.md'
     $customerGitignorePath = Join-Path $tempRoot 'customers\pulmuone\.gitignore'
     $bmideReadmePath = Join-Path $tempRoot 'customers\pulmuone\repo\bmide\README.md'
@@ -247,5 +356,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     Write-Host "Smoke test passed: $tempRoot"
 }
 finally {
+    $env:GIT_AUTHOR_NAME = $originalAuthorName
+    $env:GIT_AUTHOR_EMAIL = $originalAuthorEmail
+    $env:GIT_COMMITTER_NAME = $originalCommitterName
+    $env:GIT_COMMITTER_EMAIL = $originalCommitterEmail
     Write-Host "Smoke test root retained for inspection: $tempRoot"
 }

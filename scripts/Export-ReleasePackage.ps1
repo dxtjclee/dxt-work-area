@@ -46,6 +46,29 @@ function Assert-ReleaseNameSafe {
     }
 }
 
+function Assert-PathSegmentNameSafe {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Value,
+
+        [Parameter(Mandatory = $true)]
+        [string]$FieldName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        throw "$FieldName is required."
+    }
+
+    if ([System.IO.Path]::IsPathRooted($Value) -or $Value -match '[\\/]' -or $Value -match '\.\.') {
+        throw "$FieldName must be a safe path segment: $Value"
+    }
+
+    if ($Value -notmatch '^[A-Za-z0-9._-]+$') {
+        throw "$FieldName contains unsupported characters: $Value"
+    }
+}
+
 function Assert-ModulesConfigured {
     [CmdletBinding()]
     param(
@@ -304,6 +327,7 @@ if (-not $entry) {
     throw "Unknown customer '$Customer'."
 }
 
+Assert-PathSegmentNameSafe -Value $entry.code -FieldName 'Customer code'
 Assert-ReleaseNameSafe -ReleaseName $ReleaseName
 
 if (-not $Modules -or $Modules.Count -eq 0) {

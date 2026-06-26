@@ -1,10 +1,12 @@
 # Customer workspaces are generated locally; module source is tracked in nested repos.
 customers/**
 
+# Knowledge graph output
+**/.understand-anything/**
+
 # Siemens source documents can be large or restricted; track curated markdown by default
 siemens/manuals/**
 siemens/support_cases/raw/**
-siemens/.understand-anything/**
 !siemens/docs/
 !siemens/docs/**/*.md
 !siemens/knowledge_base/
