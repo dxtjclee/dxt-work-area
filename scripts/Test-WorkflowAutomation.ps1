@@ -166,6 +166,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
 
     $awcRepo = Join-Path $tempRoot 'customers\pulmuone\repo\awc'
     Assert-GitIgnored -Root $awcRepo -RelativePath '.understand-anything/knowledge-graph.json'
+    Assert-GitIgnored -Root $awcRepo -RelativePath 'src/.understand-anything/knowledge-graph.json'
     Assert-GitIgnored -Root $awcRepo -RelativePath 'docs/local-private/secret.txt'
     Assert-GitIgnored -Root $awcRepo -RelativePath '.env'
 
