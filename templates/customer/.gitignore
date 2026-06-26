@@ -1,0 +1,5 @@
+baseline/**
+repo/*/**
+release/**
+docs/local-private/**
+.understand-anything/**
