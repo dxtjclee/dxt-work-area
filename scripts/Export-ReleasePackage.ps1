@@ -17,15 +17,99 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$scriptRoot = if ($PSScriptRoot) {
-    $PSScriptRoot
-}
-else {
-    Split-Path -Parent $MyInvocation.MyCommand.Path
-}
-
+$scriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 if (-not $Root) {
     $Root = (Resolve-Path (Join-Path $scriptRoot '..')).Path
+}
+
+function Assert-ReleaseNameSafe {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ReleaseName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ReleaseName)) {
+        throw 'ReleaseName is required.'
+    }
+
+    if ([System.IO.Path]::IsPathRooted($ReleaseName)) {
+        throw "ReleaseName must not be rooted: $ReleaseName"
+    }
+
+    if ($ReleaseName -notmatch '^[A-Za-z0-9._-]+$') {
+        throw "ReleaseName contains unsupported characters: $ReleaseName"
+    }
+
+    if ($ReleaseName -match '\.\.') {
+        throw "ReleaseName contains path traversal segments: $ReleaseName"
+    }
+}
+
+function Resolve-SafeChildPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$RelativePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Context,
+
+        [string]$Module
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RelativePath)) {
+        throw "Unsafe ${Context}: empty relative path in module '$Module'."
+    }
+
+    if ([System.IO.Path]::IsPathRooted($RelativePath)) {
+        throw "Unsafe ${Context}: rooted path for module '$Module': $RelativePath"
+    }
+
+    if ($RelativePath -match '(?<=^|[\\/])\.\.(?=[\\/]|$)') {
+        throw "Unsafe ${Context}: path traversal segment in module '$Module': $RelativePath"
+    }
+
+    if ($RelativePath.IndexOfAny(@([char]0x09, [char]0x0A, [char]0x0D)) -ge 0) {
+        throw "Unsafe ${Context}: control characters in path for module '$Module': $RelativePath"
+    }
+
+    $rootFull = [System.IO.Path]::GetFullPath($RootPath).TrimEnd('\', '/')
+    $resolved = [System.IO.Path]::GetFullPath((Join-Path $RootPath $RelativePath))
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+
+    if ($resolved -ne $rootFull -and -not $resolved.StartsWith("$rootFull$separator", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unsafe ${Context}: resolved path escapes expected root for module '$Module'. Root=$rootFull, Resolved=$resolved"
+    }
+
+    return $resolved
+}
+
+function Validate-GitRelativePath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Module,
+
+        [Parameter(Mandatory = $true)]
+        [string]$PathType,
+
+        [Parameter(Mandatory = $true)]
+        [string]$RootPath
+    )
+
+    try {
+        return (Resolve-SafeChildPath -RootPath $RootPath -RelativePath $Path -Context $PathType -Module $Module)
+    }
+    catch {
+        throw "[module $Module] Unsafe $PathType path '$Path'. $($_.Exception.Message)"
+    }
 }
 
 function Invoke-Git {
@@ -36,7 +120,7 @@ function Invoke-Git {
     )
 
     $quotedArgs = foreach ($argument in $ArgumentList) {
-        if ($argument -match '[\s"]') {
+        if ($argument -match '[\s\"]') {
             '"' + ($argument -replace '"', '\"') + '"'
         }
         else {
@@ -66,6 +150,7 @@ function Invoke-Git {
 }
 
 function Copy-RepoFile {
+    [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [string]$RepoRoot,
@@ -74,17 +159,24 @@ function Copy-RepoFile {
         [string]$RelativePath,
 
         [Parameter(Mandatory = $true)]
-        [string]$DestinationRoot
+        [string]$DestinationRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Module
     )
 
-    $source = Join-Path $RepoRoot $RelativePath
+    $source = Resolve-SafeChildPath -RootPath $RepoRoot -RelativePath $RelativePath -Context 'source path' -Module $Module
     if (-not (Test-Path $source)) {
-        return
+        throw "Expected source file does not exist for module '$Module': $RelativePath"
     }
 
-    $destination = Join-Path $DestinationRoot $RelativePath
-    New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
-    Copy-Item -Path $source -Destination $destination -Force
+    $destination = Resolve-SafeChildPath -RootPath $DestinationRoot -RelativePath $RelativePath -Context 'destination path' -Module $Module
+    $destinationParent = Split-Path -Parent $destination
+    if (-not [string]::IsNullOrWhiteSpace($destinationParent)) {
+        New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
+    }
+
+    Copy-Item -LiteralPath $source -Destination $destination -Force
 }
 
 $configPath = Join-Path $Root 'config\customers.json'
@@ -98,11 +190,16 @@ if (-not $entry) {
     throw "Unknown customer '$Customer'."
 }
 
+Assert-ReleaseNameSafe -ReleaseName $ReleaseName
+
 if (-not $Modules -or $Modules.Count -eq 0) {
     $Modules = @($entry.modules)
 }
 
 $releaseRoot = Join-Path $Root "customers\$($entry.code)\release\$ReleaseName"
+if (Test-Path $releaseRoot) {
+    throw "Release package already exists: $releaseRoot"
+}
 New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
 
 $manifest = [ordered]@{
@@ -134,34 +231,69 @@ foreach ($module in $Modules) {
     $changed = New-Object System.Collections.Generic.List[string]
     $deleted = New-Object System.Collections.Generic.List[string]
 
-    $diffOutput = Invoke-Git -ArgumentList @('-C', $repoRoot, 'diff', '--name-status', '-M', $BaseRef, $TargetRef)
-    foreach ($line in ($diffOutput -split "`r?`n")) {
-        if ([string]::IsNullOrWhiteSpace($line)) {
+    $diffOutput = Invoke-Git -ArgumentList @('-C', $repoRoot, 'diff', '--name-status', '-z', '-M', $BaseRef, $TargetRef)
+    $diffTokens = $diffOutput -split "`0"
+    $tokenIndex = 0
+
+    while ($tokenIndex -lt $diffTokens.Length) {
+        $status = $diffTokens[$tokenIndex]
+        $tokenIndex++
+
+        if ([string]::IsNullOrWhiteSpace($status)) {
             continue
         }
 
-        $parts = $line -split "`t"
-        $status = $parts[0]
-
-        if ($status -eq 'D') {
-            $deleted.Add($parts[1])
+        if ($status.Length -eq 0) {
             continue
         }
 
-        if ($status.StartsWith('R')) {
-            if ($parts.Length -ge 3) {
-                $deleted.Add($parts[1])
-                $changed.Add($parts[2])
-                Copy-RepoFile -RepoRoot $repoRoot -RelativePath $parts[2] -DestinationRoot $filesRoot
+        $statusKind = $status[0]
+
+        if ($statusKind -eq 'D') {
+            if ($tokenIndex -ge $diffTokens.Length) {
+                throw "Malformed git diff output for module '$module': missing deleted path for status '$status'."
             }
+
+            $relativePath = $diffTokens[$tokenIndex]
+            $tokenIndex++
+            $null = Validate-GitRelativePath -Path $relativePath -Module $module -PathType 'deleted' -RootPath $repoRoot
+            $deleted.Add($relativePath)
             continue
         }
 
-        if ($parts.Length -ge 2) {
-            $relativePath = $parts[1]
-            $changed.Add($relativePath)
-            Copy-RepoFile -RepoRoot $repoRoot -RelativePath $relativePath -DestinationRoot $filesRoot
+        if ($statusKind -eq 'R') {
+            if (($tokenIndex + 1) -ge $diffTokens.Length) {
+                throw "Malformed git diff output for module '$module': rename record missing old/new paths for status '$status'."
+            }
+
+            $oldPath = $diffTokens[$tokenIndex]
+            $newPath = $diffTokens[$tokenIndex + 1]
+            $tokenIndex += 2
+
+            $null = Validate-GitRelativePath -Path $oldPath -Module $module -PathType 'deleted (rename source)' -RootPath $repoRoot
+            $null = Validate-GitRelativePath -Path $newPath -Module $module -PathType 'renamed destination' -RootPath $repoRoot
+
+            $deleted.Add($oldPath)
+            $changed.Add($newPath)
+            Copy-RepoFile -RepoRoot $repoRoot -RelativePath $newPath -DestinationRoot $filesRoot -Module $module
+            continue
         }
+
+        if ($statusKind -eq 'A' -or $statusKind -eq 'M') {
+            if ($tokenIndex -ge $diffTokens.Length) {
+                throw "Malformed git diff output for module '$module': missing path for status '$status'."
+            }
+
+            $relativePath = $diffTokens[$tokenIndex]
+            $tokenIndex++
+            $null = Validate-GitRelativePath -Path $relativePath -Module $module -PathType 'changed' -RootPath $repoRoot
+
+            $changed.Add($relativePath)
+            Copy-RepoFile -RepoRoot $repoRoot -RelativePath $relativePath -DestinationRoot $filesRoot -Module $module
+            continue
+        }
+
+        throw "Malformed or unsupported git diff status '$status' for module '$module'."
     }
 
     $changed | Set-Content -Path (Join-Path $moduleReleaseRoot 'changed-files.txt') -Encoding UTF8

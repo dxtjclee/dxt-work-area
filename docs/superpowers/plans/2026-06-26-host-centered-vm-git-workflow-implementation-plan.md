@@ -813,6 +813,11 @@ git commit -m "feat: add customer repo status script"
 
 Create `scripts/Export-ReleasePackage.ps1` with this implementation:
 
+Safety requirements:
+- Fail fast when `release\<ReleaseName>` already exists instead of reusing it.
+- Validate `ReleaseName` with a conservative allowlist (`[A-Za-z0-9._-]+`) and reject rooted/traversal values.
+- Parse git changes using `git diff --name-status -z -M` and validate relative git paths before copying to avoid traversal/range escapes.
+
 ```powershell
 param(
     [Parameter(Mandatory = $true)]
