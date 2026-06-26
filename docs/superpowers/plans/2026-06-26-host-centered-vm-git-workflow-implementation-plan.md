@@ -578,9 +578,10 @@ foreach ($relative in $directories) {
 }
 
 $templateRoot = Join-Path $Root 'templates\knowledge-base'
-Copy-Item -Path (Join-Path $templateRoot 'index.md') -Destination (Join-Path $siemensRoot 'knowledge_base\index.md') -Force
-Copy-Item -Path (Join-Path $templateRoot 'log.md') -Destination (Join-Path $siemensRoot 'knowledge_base\log.md') -Force
-Copy-Item -Path (Join-Path $templateRoot 'AGENTS.md') -Destination (Join-Path $siemensRoot 'knowledge_base\AGENTS.md') -Force
+Copy-Item -Path (Join-Path $templateRoot '*') -Destination (Join-Path $siemensRoot 'knowledge_base') -Recurse -Force
+
+# Keep behavior explicit: copy all files under templates\knowledge-base, including current files
+# like index.md, log.md, AGENTS.md, and teamcenter-overview.md.
 
 Write-Host "Siemens workspace ready: $siemensRoot"
 ```
