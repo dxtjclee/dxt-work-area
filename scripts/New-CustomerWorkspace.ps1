@@ -36,6 +36,43 @@ function Write-Template {
     Set-Content -Path $TargetPath -Value $templateText -Encoding UTF8 -NoNewline
 }
 
+function Invoke-Git {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string[]]$ArgumentList
+    )
+
+    $quotedArgs = foreach ($argument in $ArgumentList) {
+        if ($argument -match '[\s"]') {
+            '"' + ($argument -replace '"', '\"') + '"'
+        }
+        else {
+            $argument
+        }
+    }
+
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = 'git'
+    $startInfo.Arguments = $quotedArgs -join ' '
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.CreateNoWindow = $true
+
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $output = $process.StandardOutput.ReadToEnd()
+    $errorOutput = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+
+    if ($process.ExitCode -ne 0) {
+        $message = if ($errorOutput.Trim()) { $errorOutput.Trim() } else { if ($output.Trim()) { $output.Trim() } else { 'No output available' } }
+        throw "git $($ArgumentList -join ' ') failed with exit code $($process.ExitCode). $message"
+    }
+
+    return $output
+}
+
 $configPath = Join-Path $Root 'config/customers.json'
 if (-not (Test-Path $configPath)) {
     throw "Missing config file: $configPath"
@@ -103,16 +140,10 @@ foreach ($module in $moduleNames) {
     if ($InitializeGit.IsPresent) {
         $gitDir = Join-Path $modulePath '.git'
         if (-not (Test-Path $gitDir)) {
-            Push-Location -Path $modulePath
-            try {
-                git init
-                git branch -M main
-                git add README.md
-                git commit -m ("docs: initialize $customer $module workspace")
-            }
-            finally {
-                Pop-Location
-            }
+            Invoke-Git -ArgumentList @('-C', $modulePath, 'init')
+            Invoke-Git -ArgumentList @('-C', $modulePath, 'branch', '-M', 'main')
+            Invoke-Git -ArgumentList @('-C', $modulePath, 'add', 'README.md')
+            Invoke-Git -ArgumentList @('-C', $modulePath, 'commit', '-m', "docs: initialize $customer $module workspace")
         }
     }
 }
