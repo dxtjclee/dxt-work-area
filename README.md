@@ -25,3 +25,4 @@ This repository manages the Host-centered workflow for customer VM development.
 6. In the VM, clone or pull the Host module repositories, then compile and deploy.
 
 `release` is a generated artifact. It is not a standalone Git repository.
+The root repository ignores `customers/**`; customer workspace files are local/generated, while each module repository is committed and pushed independently.

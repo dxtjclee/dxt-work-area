@@ -4,13 +4,30 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Assert-GitIgnored {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Root,
+
+        [Parameter(Mandatory = $true)]
+        [string]$RelativePath
+    )
+
+    git -C $Root check-ignore -q -- $RelativePath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Expected path to be ignored by root .gitignore: $RelativePath"
+    }
+}
+
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dxt-workflow-test-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
 try {
+    Copy-Item -Path (Join-Path $Root '.gitignore') -Destination (Join-Path $tempRoot '.gitignore')
     Copy-Item -Path (Join-Path $Root 'config') -Destination (Join-Path $tempRoot 'config') -Recurse
     Copy-Item -Path (Join-Path $Root 'templates') -Destination (Join-Path $tempRoot 'templates') -Recurse
     Copy-Item -Path (Join-Path $Root 'scripts') -Destination (Join-Path $tempRoot 'scripts') -Recurse
+    git -C $tempRoot init | Out-Null
 
     $customLauncherPath = Join-Path $tempRoot 'scripts\open-custom.cmd'
     Set-Content -Path $customLauncherPath -Value '@echo off
@@ -24,14 +41,46 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     }
 
     & (Join-Path $tempRoot 'scripts\New-SiemensWorkspace.ps1') -Root $tempRoot
+    $siemensIndexPath = Join-Path $tempRoot 'siemens\knowledge_base\index.md'
+    $customSiemensIndex = '# Curated Siemens index must be preserved.'
+    Set-Content -Path $siemensIndexPath -Value $customSiemensIndex -Encoding UTF8
+    & (Join-Path $tempRoot 'scripts\New-SiemensWorkspace.ps1') -Root $tempRoot
+
+    $actualSiemensIndex = (Get-Content -Path $siemensIndexPath -Raw -Encoding UTF8).Trim()
+    if ($actualSiemensIndex -ne $customSiemensIndex) {
+        throw "Existing Siemens knowledge file was overwritten unexpectedly: $siemensIndexPath"
+    }
+
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot -InitializeGit
 
+    Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/README.md'
+    Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/.gitignore'
+    Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/docs/notes/work.md'
+    Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/refs/reference.md'
+    Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/release/smoke-release/manifest.json'
+
     $awcRepo = Join-Path $tempRoot 'customers\pulmuone\repo\awc'
+    $customerReadmePath = Join-Path $tempRoot 'customers\pulmuone\README.md'
+    $customerGitignorePath = Join-Path $tempRoot 'customers\pulmuone\.gitignore'
     $bmideReadmePath = Join-Path $tempRoot 'customers\pulmuone\repo\bmide\README.md'
+    $customCustomerReadme = 'Custom customer README must be preserved.'
+    $customCustomerGitignore = 'custom-generated-ignore-rule'
     $customReadme = 'Custom BMIDE README must be preserved.'
 
+    Set-Content -Path $customerReadmePath -Value $customCustomerReadme -Encoding UTF8
+    Set-Content -Path $customerGitignorePath -Value $customCustomerGitignore -Encoding UTF8
     Set-Content -Path $bmideReadmePath -Value $customReadme -Encoding UTF8
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+
+    $actualCustomerReadme = (Get-Content -Path $customerReadmePath -Raw -Encoding UTF8).Trim()
+    if ($actualCustomerReadme -ne $customCustomerReadme) {
+        throw "Existing customer README was overwritten unexpectedly: $customerReadmePath"
+    }
+
+    $actualCustomerGitignore = (Get-Content -Path $customerGitignorePath -Raw -Encoding UTF8).Trim()
+    if ($actualCustomerGitignore -ne $customCustomerGitignore) {
+        throw "Existing customer .gitignore was overwritten unexpectedly: $customerGitignorePath"
+    }
 
     $actualReadme = (Get-Content -Path $bmideReadmePath -Raw -Encoding UTF8).Trim()
     if ($actualReadme -ne $customReadme) {
@@ -80,12 +129,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     git -C $awcRepo mv old-name.txt renamed.txt | Out-Null
     git -C $awcRepo add -A | Out-Null
     git -C $awcRepo commit -m 'test: add smoke release file' | Out-Null
+    $targetTag = 'smoke-target'
+    git -C $awcRepo tag $targetTag | Out-Null
+    git -C $awcRepo checkout $baseTag | Out-Null
 
     & (Join-Path $tempRoot 'scripts\Export-ReleasePackage.ps1') `
         -Customer pulmuone `
         -ReleaseName 'smoke-release' `
         -BaseRef $baseTag `
-        -TargetRef 'HEAD' `
+        -TargetRef $targetTag `
         -Modules awc `
         -Root $tempRoot
 
@@ -161,6 +213,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
         throw "Release output file was not generated: $releaseFilePath"
     }
 
+    $releaseFileText = (Get-Content -Path $releaseFilePath -Raw -Encoding UTF8).Trim()
+    if ($releaseFileText -ne 'smoke release file') {
+        throw "Release output file content does not match TargetRef: $releaseFilePath"
+    }
+
     if (-not (Test-Path $renamedReleaseFilePath)) {
         throw "Renamed release output file was not generated: $renamedReleaseFilePath"
     }
@@ -171,6 +228,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
 
     if (-not (Test-Path $releaseNotesPath)) {
         throw "Release notes missing: $releaseNotesPath"
+    }
+
+    $baseCommit = (git -C $awcRepo rev-parse $baseTag).Trim()
+    $targetCommit = (git -C $awcRepo rev-parse $targetTag).Trim()
+    if ($moduleManifest.baseCommit -ne $baseCommit) {
+        throw "Manifest baseCommit mismatch. Expected $baseCommit, found $($moduleManifest.baseCommit)."
+    }
+
+    if ($moduleManifest.targetCommit -ne $targetCommit) {
+        throw "Manifest targetCommit mismatch. Expected $targetCommit, found $($moduleManifest.targetCommit)."
     }
 
     if (-not (Test-Path $knowledgeBasePath)) {

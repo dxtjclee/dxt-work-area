@@ -37,7 +37,9 @@ foreach ($item in $templateItems) {
         New-Item -ItemType Directory -Path $destinationDir -Force | Out-Null
     }
 
-    Copy-Item -Path $item.FullName -Destination $destination -Force
+    if (-not (Test-Path $destination)) {
+        Copy-Item -Path $item.FullName -Destination $destination
+    }
 }
 
 Write-Output ("Siemens workspace ready: {0}" -f $siemensRoot)

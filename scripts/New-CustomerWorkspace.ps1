@@ -111,16 +111,22 @@ foreach ($dir in $requiredDirs) {
 $moduleNames = [string[]]$customerEntry.modules
 $moduleList = ($moduleNames | ForEach-Object { "- $_" }) -join [Environment]::NewLine
 
-Write-Template `
-    -TemplatePath $readmeTemplate `
-    -TargetPath (Join-Path $customerRoot 'README.md') `
-    -Tokens @{
-        CUSTOMER_CODE = $customer
-        CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
-        MODULE_LIST = $moduleList
-    }
+$customerReadmePath = Join-Path $customerRoot 'README.md'
+if (-not (Test-Path $customerReadmePath)) {
+    Write-Template `
+        -TemplatePath $readmeTemplate `
+        -TargetPath $customerReadmePath `
+        -Tokens @{
+            CUSTOMER_CODE = $customer
+            CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
+            MODULE_LIST = $moduleList
+        }
+}
 
-Copy-Item -Path $gitignoreTemplate -Destination (Join-Path $customerRoot '.gitignore') -Force
+$customerGitignorePath = Join-Path $customerRoot '.gitignore'
+if (-not (Test-Path $customerGitignorePath)) {
+    Copy-Item -Path $gitignoreTemplate -Destination $customerGitignorePath
+}
 
 foreach ($module in $moduleNames) {
     $modulePath = Join-Path (Join-Path $customerRoot 'repo') $module

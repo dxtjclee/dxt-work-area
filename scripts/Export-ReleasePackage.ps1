@@ -187,6 +187,82 @@ function Invoke-Git {
     return $standardOutput
 }
 
+function Test-GitWorkTree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RepoRoot
+    )
+
+    try {
+        $result = (Invoke-Git -ArgumentList @('-C', $RepoRoot, 'rev-parse', '--is-inside-work-tree')).Trim()
+        return ($result -eq 'true')
+    }
+    catch {
+        return $false
+    }
+}
+
+function Resolve-GitCommit {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RepoRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Ref
+    )
+
+    return (Invoke-Git -ArgumentList @('-C', $RepoRoot, 'rev-parse', '--verify', "$Ref^{commit}")).Trim()
+}
+
+function Remove-SafeDirectory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$ExpectedParent
+    )
+
+    if (-not (Test-Path $Path)) {
+        return
+    }
+
+    $parentFull = [System.IO.Path]::GetFullPath($ExpectedParent).TrimEnd('\', '/')
+    $pathFull = [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+
+    if ($pathFull -eq $parentFull -or -not $pathFull.StartsWith("$parentFull$separator", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to remove directory outside expected parent. Parent=$parentFull, Path=$pathFull"
+    }
+
+    Remove-Item -LiteralPath $pathFull -Recurse -Force
+}
+
+function Remove-GitWorktree {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RepoRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$WorktreePath
+    )
+
+    if (-not (Test-Path $WorktreePath)) {
+        return
+    }
+
+    try {
+        $null = Invoke-Git -ArgumentList @('-C', $RepoRoot, 'worktree', 'remove', '--force', $WorktreePath)
+    }
+    catch {
+        Remove-SafeDirectory -Path $WorktreePath -ExpectedParent ([System.IO.Path]::GetTempPath())
+    }
+}
+
 function Copy-RepoFile {
     [CmdletBinding()]
     param(
@@ -240,26 +316,41 @@ if (Test-Path $releaseRoot) {
     throw "Release package already exists: $releaseRoot"
 }
 
+$releaseParent = Split-Path -Path $releaseRoot -Parent
+if (-not (Test-Path $releaseParent)) {
+    New-Item -ItemType Directory -Path $releaseParent -Force | Out-Null
+}
+
 $moduleContexts = foreach ($module in $Modules) {
     $repoRoot = Join-Path $Root "customers\$($entry.code)\repo\$module"
     if (-not (Test-Path -PathType Container $repoRoot)) {
         throw "Module repository not found: $repoRoot"
     }
 
-    if (-not (Test-Path -PathType Container (Join-Path $repoRoot '.git'))) {
+    if (-not (Test-GitWorkTree -RepoRoot $repoRoot)) {
         throw "Module is not a Git repository: $repoRoot"
     }
 
-    $null = Invoke-Git -ArgumentList @('-C', $repoRoot, 'rev-parse', '--verify', $BaseRef)
-    $null = Invoke-Git -ArgumentList @('-C', $repoRoot, 'rev-parse', '--verify', $TargetRef)
+    $baseCommit = Resolve-GitCommit -RepoRoot $repoRoot -Ref $BaseRef
+    $targetCommit = Resolve-GitCommit -RepoRoot $repoRoot -Ref $TargetRef
+    $statusOutput = Invoke-Git -ArgumentList @('-C', $repoRoot, 'status', '--porcelain')
+    if (-not [string]::IsNullOrWhiteSpace($statusOutput)) {
+        throw "Module repository has uncommitted changes. Commit or stash before export: $repoRoot"
+    }
+
+    $currentBranch = (Invoke-Git -ArgumentList @('-C', $repoRoot, 'branch', '--show-current')).Trim()
 
     [pscustomobject]@{
         Name = $module
         RepoRoot = $repoRoot
+        BaseCommit = $baseCommit
+        TargetCommit = $targetCommit
+        CurrentBranch = $currentBranch
     }
 }
 
-New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
+$stagingRoot = Join-Path $releaseParent (".{0}.staging-{1}" -f $ReleaseName, [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $stagingRoot | Out-Null
 
 $manifest = [ordered]@{
     customer = $entry.code
@@ -270,97 +361,111 @@ $manifest = [ordered]@{
     modules = @()
 }
 
-foreach ($moduleContext in $moduleContexts) {
-    $module = $moduleContext.Name
-    $repoRoot = $moduleContext.RepoRoot
-    $moduleReleaseRoot = Join-Path $releaseRoot "modules\$module"
-    $filesRoot = Join-Path $moduleReleaseRoot 'files'
-    New-Item -ItemType Directory -Force -Path $filesRoot | Out-Null
+try {
+    foreach ($moduleContext in $moduleContexts) {
+        $module = $moduleContext.Name
+        $repoRoot = $moduleContext.RepoRoot
+        $targetWorktreeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dxt-release-target-' + [Guid]::NewGuid().ToString('N'))
 
-    $changed = New-Object System.Collections.Generic.List[string]
-    $deleted = New-Object System.Collections.Generic.List[string]
+        try {
+            $null = Invoke-Git -ArgumentList @('-C', $repoRoot, 'worktree', 'add', '--detach', $targetWorktreeRoot, $moduleContext.TargetCommit)
 
-    $diffOutput = Invoke-Git -ArgumentList @('-C', $repoRoot, 'diff', '--name-status', '-z', '-M', $BaseRef, $TargetRef)
-    $diffTokens = $diffOutput -split "`0"
-    $tokenIndex = 0
+            $moduleReleaseRoot = Join-Path $stagingRoot "modules\$module"
+            $filesRoot = Join-Path $moduleReleaseRoot 'files'
+            New-Item -ItemType Directory -Force -Path $filesRoot | Out-Null
 
-    while ($tokenIndex -lt $diffTokens.Length) {
-        $status = $diffTokens[$tokenIndex]
-        $tokenIndex++
+            $changed = New-Object System.Collections.Generic.List[string]
+            $deleted = New-Object System.Collections.Generic.List[string]
 
-        if ([string]::IsNullOrWhiteSpace($status)) {
-            continue
-        }
+            $diffOutput = Invoke-Git -ArgumentList @('-C', $repoRoot, 'diff', '--name-status', '-z', '-M', $moduleContext.BaseCommit, $moduleContext.TargetCommit)
+            $diffTokens = $diffOutput -split "`0"
+            $tokenIndex = 0
 
-        if ($status.Length -eq 0) {
-            continue
-        }
+            while ($tokenIndex -lt $diffTokens.Length) {
+                $status = $diffTokens[$tokenIndex]
+                $tokenIndex++
 
-        $statusKind = $status[0]
+                if ([string]::IsNullOrWhiteSpace($status)) {
+                    continue
+                }
 
-        if ($statusKind -eq 'D') {
-            if ($tokenIndex -ge $diffTokens.Length) {
-                throw "Malformed git diff output for module '$module': missing deleted path for status '$status'."
+                if ($status.Length -eq 0) {
+                    continue
+                }
+
+                $statusKind = $status[0]
+
+                if ($statusKind -eq 'D') {
+                    if ($tokenIndex -ge $diffTokens.Length) {
+                        throw "Malformed git diff output for module '$module': missing deleted path for status '$status'."
+                    }
+
+                    $relativePath = $diffTokens[$tokenIndex]
+                    $tokenIndex++
+                    $null = Validate-GitRelativePath -Path $relativePath -Module $module -PathType 'deleted' -RootPath $repoRoot
+                    $deleted.Add($relativePath)
+                    continue
+                }
+
+                if ($statusKind -eq 'R') {
+                    if (($tokenIndex + 1) -ge $diffTokens.Length) {
+                        throw "Malformed git diff output for module '$module': rename record missing old/new paths for status '$status'."
+                    }
+
+                    $oldPath = $diffTokens[$tokenIndex]
+                    $newPath = $diffTokens[$tokenIndex + 1]
+                    $tokenIndex += 2
+
+                    $null = Validate-GitRelativePath -Path $oldPath -Module $module -PathType 'deleted (rename source)' -RootPath $repoRoot
+                    $null = Validate-GitRelativePath -Path $newPath -Module $module -PathType 'renamed destination' -RootPath $targetWorktreeRoot
+
+                    $deleted.Add($oldPath)
+                    $changed.Add($newPath)
+                    Copy-RepoFile -RepoRoot $targetWorktreeRoot -RelativePath $newPath -DestinationRoot $filesRoot -Module $module
+                    continue
+                }
+
+                if ($statusKind -eq 'A' -or $statusKind -eq 'M') {
+                    if ($tokenIndex -ge $diffTokens.Length) {
+                        throw "Malformed git diff output for module '$module': missing path for status '$status'."
+                    }
+
+                    $relativePath = $diffTokens[$tokenIndex]
+                    $tokenIndex++
+                    $null = Validate-GitRelativePath -Path $relativePath -Module $module -PathType 'changed' -RootPath $targetWorktreeRoot
+
+                    $changed.Add($relativePath)
+                    Copy-RepoFile -RepoRoot $targetWorktreeRoot -RelativePath $relativePath -DestinationRoot $filesRoot -Module $module
+                    continue
+                }
+
+                throw "Malformed or unsupported git diff status '$status' for module '$module'."
             }
 
-            $relativePath = $diffTokens[$tokenIndex]
-            $tokenIndex++
-            $null = Validate-GitRelativePath -Path $relativePath -Module $module -PathType 'deleted' -RootPath $repoRoot
-            $deleted.Add($relativePath)
-            continue
-        }
+            $changed | Set-Content -Path (Join-Path $moduleReleaseRoot 'changed-files.txt') -Encoding UTF8
+            $deleted | Set-Content -Path (Join-Path $moduleReleaseRoot 'deleted-files.txt') -Encoding UTF8
 
-        if ($statusKind -eq 'R') {
-            if (($tokenIndex + 1) -ge $diffTokens.Length) {
-                throw "Malformed git diff output for module '$module': rename record missing old/new paths for status '$status'."
+            $manifest.modules += [ordered]@{
+                name = $module
+                repoPath = $repoRoot
+                currentBranch = $moduleContext.CurrentBranch
+                baseCommit = $moduleContext.BaseCommit
+                targetCommit = $moduleContext.TargetCommit
+                changedCount = $changed.Count
+                deletedCount = $deleted.Count
+                changedFiles = @($changed)
+                deletedFiles = @($deleted)
             }
-
-            $oldPath = $diffTokens[$tokenIndex]
-            $newPath = $diffTokens[$tokenIndex + 1]
-            $tokenIndex += 2
-
-            $null = Validate-GitRelativePath -Path $oldPath -Module $module -PathType 'deleted (rename source)' -RootPath $repoRoot
-            $null = Validate-GitRelativePath -Path $newPath -Module $module -PathType 'renamed destination' -RootPath $repoRoot
-
-            $deleted.Add($oldPath)
-            $changed.Add($newPath)
-            Copy-RepoFile -RepoRoot $repoRoot -RelativePath $newPath -DestinationRoot $filesRoot -Module $module
-            continue
         }
-
-        if ($statusKind -eq 'A' -or $statusKind -eq 'M') {
-            if ($tokenIndex -ge $diffTokens.Length) {
-                throw "Malformed git diff output for module '$module': missing path for status '$status'."
-            }
-
-            $relativePath = $diffTokens[$tokenIndex]
-            $tokenIndex++
-            $null = Validate-GitRelativePath -Path $relativePath -Module $module -PathType 'changed' -RootPath $repoRoot
-
-            $changed.Add($relativePath)
-            Copy-RepoFile -RepoRoot $repoRoot -RelativePath $relativePath -DestinationRoot $filesRoot -Module $module
-            continue
+        finally {
+            Remove-GitWorktree -RepoRoot $repoRoot -WorktreePath $targetWorktreeRoot
         }
-
-        throw "Malformed or unsupported git diff status '$status' for module '$module'."
     }
 
-    $changed | Set-Content -Path (Join-Path $moduleReleaseRoot 'changed-files.txt') -Encoding UTF8
-    $deleted | Set-Content -Path (Join-Path $moduleReleaseRoot 'deleted-files.txt') -Encoding UTF8
+    $manifestPath = Join-Path $stagingRoot 'manifest.json'
+    $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding UTF8
 
-    $manifest.modules += [ordered]@{
-        name = $module
-        changedCount = $changed.Count
-        deletedCount = $deleted.Count
-        changedFiles = @($changed)
-        deletedFiles = @($deleted)
-    }
-}
-
-$manifestPath = Join-Path $releaseRoot 'manifest.json'
-$manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding UTF8
-
-$releaseNotes = @"
+    $releaseNotes = @"
 # $ReleaseName
 
 - Customer: $($entry.displayName)
@@ -368,6 +473,12 @@ $releaseNotes = @"
 - Target ref: $TargetRef
 - Created at: $($manifest.createdAt)
 "@
-Set-Content -Path (Join-Path $releaseRoot 'release-notes.md') -Value $releaseNotes -Encoding UTF8
+    Set-Content -Path (Join-Path $stagingRoot 'release-notes.md') -Value $releaseNotes -Encoding UTF8
+    Move-Item -LiteralPath $stagingRoot -Destination $releaseRoot
+}
+catch {
+    Remove-SafeDirectory -Path $stagingRoot -ExpectedParent $releaseParent
+    throw
+}
 
 Write-Host "Release package created: $releaseRoot"
