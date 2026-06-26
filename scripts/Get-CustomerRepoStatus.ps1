@@ -2,10 +2,15 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Customer,
 
-    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    [string]$Root
 )
 
 $ErrorActionPreference = 'Stop'
+
+$scriptRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $Root) {
+    $Root = (Resolve-Path (Join-Path $scriptRoot '..')).Path
+}
 
 $config = Get-Content -Path (Join-Path $Root 'config\customers.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $entry = $config.customers | Where-Object { $_.code -eq $Customer } | Select-Object -First 1
@@ -15,13 +20,43 @@ if (-not $entry) {
 
 foreach ($module in $entry.modules) {
     $moduleRoot = Join-Path $Root "customers\$($entry.code)\repo\$module"
+    $moduleTag = "[$($entry.code)/$module]"
     Write-Host ""
-    Write-Host "[$($entry.code)/$module] $moduleRoot"
+    Write-Host "$moduleTag $moduleRoot"
+
+    if (-not (Test-Path $moduleRoot -PathType Container)) {
+        Write-Host "Missing module folder"
+        continue
+    }
 
     if (-not (Test-Path (Join-Path $moduleRoot '.git'))) {
         Write-Host "Not a Git repository"
         continue
     }
 
-    git -C $moduleRoot status --short --branch
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = 'git'
+    $startInfo.Arguments = "-C `"$moduleRoot`" status --short --branch"
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.CreateNoWindow = $true
+
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    $standardOutput = $process.StandardOutput.ReadToEnd()
+    $standardError = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+
+    if ($process.ExitCode -ne 0) {
+        $gitMessage = if ($standardError.Trim()) { $standardError.Trim() } elseif ($standardOutput.Trim()) { $standardOutput.Trim() } else { 'No output available' }
+        Write-Host "Git status failed for $moduleTag $($moduleRoot): $gitMessage"
+        continue
+    }
+
+    if ($standardOutput) {
+        $standardOutput = $standardOutput.TrimEnd([Environment]::NewLine)
+        if ($standardOutput) {
+            $standardOutput -split "`r?`n" | ForEach-Object { Write-Host $_ }
+        }
+    }
 }
