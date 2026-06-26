@@ -21,7 +21,7 @@
     },
     {
       "code": "viewworks",
-      "displayName": "\uBDD4\uC6B1\uC2A4",
+      "displayName": "\uBDF0\uC6CD\uC2A4",
       "modules": ["awc", "bmide", "configurations", "customizations"],
       "launcher": "open-viewworks.cmd"
     },
