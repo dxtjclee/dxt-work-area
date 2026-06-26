@@ -20,12 +20,24 @@ foreach ($relativePath in $directoryRelativePaths) {
 }
 
 $templateRoot = Join-Path $Root 'templates\knowledge-base'
-$templateFiles = Get-ChildItem -Path $templateRoot -File -Recurse
+$knowledgeBaseRoot = Join-Path $siemensRoot 'knowledge_base'
+$templateItems = Get-ChildItem -Path $templateRoot -Force -Recurse
 
-foreach ($file in $templateFiles) {
-    $relativePath = $file.FullName.Substring($templateRoot.Length).TrimStart('\')
-    $destination = Join-Path (Join-Path $siemensRoot 'knowledge_base') $relativePath
-    Copy-Item -Path $file.FullName -Destination $destination -Force
+foreach ($item in $templateItems) {
+    $relativePath = $item.FullName.Substring($templateRoot.Length).TrimStart('\')
+    $destination = Join-Path $knowledgeBaseRoot $relativePath
+
+    if ($item.PSIsContainer) {
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        continue
+    }
+
+    $destinationDir = Split-Path -Path $destination -Parent
+    if (-not (Test-Path $destinationDir)) {
+        New-Item -ItemType Directory -Path $destinationDir -Force | Out-Null
+    }
+
+    Copy-Item -Path $item.FullName -Destination $destination -Force
 }
 
 Write-Output ("Siemens workspace ready: {0}" -f $siemensRoot)
