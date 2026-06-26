@@ -1,0 +1,46 @@
+# Local customer source and generated artifacts
+customers/*/baseline/**
+customers/*/repo/*/**
+customers/*/release/**
+customers/*/docs/local-private/**
+customers/*/.understand-anything/**
+
+# Keep tracked workspace markers and docs where explicitly added
+!customers/.gitkeep
+!customers/*/README.md
+!customers/*/docs/
+!customers/*/docs/**/*.md
+!customers/*/refs/
+!customers/*/refs/**/*.md
+
+# Siemens source documents can be large or restricted; track curated markdown by default
+siemens/manuals/**
+siemens/support_cases/raw/**
+siemens/.understand-anything/**
+!siemens/docs/
+!siemens/docs/**/*.md
+!siemens/knowledge_base/
+!siemens/knowledge_base/**/*.md
+!siemens/support_cases/
+!siemens/support_cases/**/*.md
+
+# Local secrets and tool output
+**/local-private/**
+**/*.secret.*
+**/*.key
+**/*.pfx
+**/*.jks
+**/.env
+**/.env.*
+
+# OS and editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/.ropeproject
+
+# Temporary files
+*.tmp
+*.bak
+*.orig
+*.zip
