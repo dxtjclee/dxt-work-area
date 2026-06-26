@@ -1,5 +1,5 @@
 baseline/**
-repo/*/**
+repo/**
 release/**
 docs/local-private/**
 .understand-anything/**

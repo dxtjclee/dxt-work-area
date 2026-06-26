@@ -303,7 +303,7 @@ Create `templates/customer/.gitignore` with this content:
 
 ```gitignore
 baseline/**
-repo/*/**
+repo/**
 release/**
 docs/local-private/**
 .understand-anything/**
