@@ -33,7 +33,7 @@
 - Create: `templates/knowledge-base/index.md`  
   Siemens wiki index template for `understand-knowledge`.
 
-- Create: `templates/knowledge-base/teamcenter-overview.md`  
+- Create: `templates/knowledge-base/teamcenter-overview.md`
   Starter Siemens article with wikilinks for `understand-knowledge`.
 
 - Create: `templates/knowledge-base/log.md`  

@@ -12,10 +12,32 @@ try {
     Copy-Item -Path (Join-Path $Root 'templates') -Destination (Join-Path $tempRoot 'templates') -Recurse
     Copy-Item -Path (Join-Path $Root 'scripts') -Destination (Join-Path $tempRoot 'scripts') -Recurse
 
+    $customLauncherPath = Join-Path $tempRoot 'scripts\open-custom.cmd'
+    Set-Content -Path $customLauncherPath -Value '@echo off
+rem Custom helper that also calls Open-CustomerWorkspace.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace.ps1" -Customer "pulmuone"
+' -Encoding ASCII
+
+    & (Join-Path $tempRoot 'scripts\Write-CustomerLaunchers.ps1') -Root $tempRoot
+    if (-not (Test-Path $customLauncherPath)) {
+        throw "Custom open-*.cmd launcher was removed unexpectedly: $customLauncherPath"
+    }
+
     & (Join-Path $tempRoot 'scripts\New-SiemensWorkspace.ps1') -Root $tempRoot
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot -InitializeGit
 
     $awcRepo = Join-Path $tempRoot 'customers\pulmuone\repo\awc'
+    $bmideReadmePath = Join-Path $tempRoot 'customers\pulmuone\repo\bmide\README.md'
+    $customReadme = 'Custom BMIDE README must be preserved.'
+
+    Set-Content -Path $bmideReadmePath -Value $customReadme -Encoding UTF8
+    & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+
+    $actualReadme = (Get-Content -Path $bmideReadmePath -Raw -Encoding UTF8).Trim()
+    if ($actualReadme -ne $customReadme) {
+        throw "Existing module README was overwritten unexpectedly: $bmideReadmePath"
+    }
+
     $baseTag = 'smoke-base'
 
     git -C $awcRepo checkout -b work/smoke | Out-Null
@@ -28,6 +50,30 @@ try {
     git -C $awcRepo commit -m 'test: add baseline file' | Out-Null
 
     git -C $awcRepo tag $baseTag | Out-Null
+
+    $failedReleaseName = 'smoke-failed-release'
+    $failedReleasePath = Join-Path $tempRoot "customers\pulmuone\release\$failedReleaseName"
+    $badRefFailed = $false
+    try {
+        & (Join-Path $tempRoot 'scripts\Export-ReleasePackage.ps1') `
+            -Customer pulmuone `
+            -ReleaseName $failedReleaseName `
+            -BaseRef $baseTag `
+            -TargetRef 'missing-ref-for-smoke-test' `
+            -Modules awc `
+            -Root $tempRoot
+    }
+    catch {
+        $badRefFailed = $true
+    }
+
+    if (-not $badRefFailed) {
+        throw 'Release export with a missing target ref succeeded unexpectedly.'
+    }
+
+    if (Test-Path $failedReleasePath) {
+        throw "Failed release export left a partial release directory: $failedReleasePath"
+    }
 
     Set-Content -Path (Join-Path $awcRepo 'smoke.txt') -Value 'smoke release file' -Encoding UTF8
     git -C $awcRepo rm delete-me.txt | Out-Null

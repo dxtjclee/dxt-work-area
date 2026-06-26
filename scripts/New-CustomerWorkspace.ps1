@@ -128,14 +128,17 @@ foreach ($module in $moduleNames) {
         New-Item -ItemType Directory -Path $modulePath -Force | Out-Null
     }
 
-    Write-Template `
-        -TemplatePath $moduleTemplate `
-        -TargetPath (Join-Path $modulePath 'README.md') `
-        -Tokens @{
-            CUSTOMER_CODE = $customer
-            CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
-            MODULE_NAME = $module
-        }
+    $moduleReadmePath = Join-Path $modulePath 'README.md'
+    if (-not (Test-Path $moduleReadmePath)) {
+        Write-Template `
+            -TemplatePath $moduleTemplate `
+            -TargetPath $moduleReadmePath `
+            -Tokens @{
+                CUSTOMER_CODE = $customer
+                CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
+                MODULE_NAME = $module
+            }
+    }
 
     if ($InitializeGit.IsPresent) {
         $gitDir = Join-Path $modulePath '.git'

@@ -239,18 +239,8 @@ $releaseRoot = Join-Path $Root "customers\$($entry.code)\release\$ReleaseName"
 if (Test-Path $releaseRoot) {
     throw "Release package already exists: $releaseRoot"
 }
-New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
 
-$manifest = [ordered]@{
-    customer = $entry.code
-    releaseName = $ReleaseName
-    createdAt = (Get-Date).ToString('o')
-    baseRef = $BaseRef
-    targetRef = $TargetRef
-    modules = @()
-}
-
-foreach ($module in $Modules) {
+$moduleContexts = foreach ($module in $Modules) {
     $repoRoot = Join-Path $Root "customers\$($entry.code)\repo\$module"
     if (-not (Test-Path -PathType Container $repoRoot)) {
         throw "Module repository not found: $repoRoot"
@@ -263,6 +253,26 @@ foreach ($module in $Modules) {
     $null = Invoke-Git -ArgumentList @('-C', $repoRoot, 'rev-parse', '--verify', $BaseRef)
     $null = Invoke-Git -ArgumentList @('-C', $repoRoot, 'rev-parse', '--verify', $TargetRef)
 
+    [pscustomobject]@{
+        Name = $module
+        RepoRoot = $repoRoot
+    }
+}
+
+New-Item -ItemType Directory -Force -Path $releaseRoot | Out-Null
+
+$manifest = [ordered]@{
+    customer = $entry.code
+    releaseName = $ReleaseName
+    createdAt = (Get-Date).ToString('o')
+    baseRef = $BaseRef
+    targetRef = $TargetRef
+    modules = @()
+}
+
+foreach ($moduleContext in $moduleContexts) {
+    $module = $moduleContext.Name
+    $repoRoot = $moduleContext.RepoRoot
     $moduleReleaseRoot = Join-Path $releaseRoot "modules\$module"
     $filesRoot = Join-Path $moduleReleaseRoot 'files'
     New-Item -ItemType Directory -Force -Path $filesRoot | Out-Null
