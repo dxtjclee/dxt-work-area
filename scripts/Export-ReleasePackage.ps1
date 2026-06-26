@@ -46,6 +46,44 @@ function Assert-ReleaseNameSafe {
     }
 }
 
+function Assert-ModulesConfigured {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Customer,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$ConfiguredModules,
+
+        [Parameter(Mandatory = $true)]
+        [string[]]$Modules
+    )
+
+    $validatedModules = New-Object System.Collections.Generic.List[string]
+
+    foreach ($module in $Modules) {
+        if ([string]::IsNullOrWhiteSpace($module)) {
+            throw "Module name is required."
+        }
+
+        if ($module -match '[\\/]' -or $module -match '(?<=^|[\\/])\.\.(?=[\\/]|$)') {
+            throw "Module name appears to contain an unsafe path: $module"
+        }
+
+        if (-not ($module -match '^[A-Za-z0-9._-]+$')) {
+            throw "Module name contains unsupported characters: $module"
+        }
+
+        if (-not ($ConfiguredModules -contains $module)) {
+            throw "Module '$module' is not configured for customer '$Customer'."
+        }
+
+        $validatedModules.Add($module)
+    }
+
+    return $validatedModules
+}
+
 function Resolve-SafeChildPath {
     [CmdletBinding()]
     param(
@@ -195,6 +233,7 @@ Assert-ReleaseNameSafe -ReleaseName $ReleaseName
 if (-not $Modules -or $Modules.Count -eq 0) {
     $Modules = @($entry.modules)
 }
+$Modules = Assert-ModulesConfigured -Customer $Customer -ConfiguredModules @($entry.modules) -Modules $Modules
 
 $releaseRoot = Join-Path $Root "customers\$($entry.code)\release\$ReleaseName"
 if (Test-Path $releaseRoot) {
