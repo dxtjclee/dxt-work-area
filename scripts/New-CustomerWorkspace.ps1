@@ -24,7 +24,7 @@ function Write-Template {
 
     $templateText = Get-Content -Path $TemplatePath -Raw -Encoding UTF8
     foreach ($entry in $Tokens.GetEnumerator()) {
-        $token = "{{{0}}}" -f $entry.Key
+        $token = '{{' + $entry.Key + '}}'
         $templateText = $templateText.Replace($token, [string]$entry.Value)
     }
 
