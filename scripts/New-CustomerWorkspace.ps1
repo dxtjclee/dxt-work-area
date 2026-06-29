@@ -115,6 +115,7 @@ foreach ($module in $moduleNames) {
 
 $customerRoot = Join-Path (Join-Path $Root 'customers') $customerEntry.code
 $readmeTemplate = Join-Path $Root 'templates/customer/README.md'
+$agentsTemplate = Join-Path $Root 'templates/customer/AGENTS.md'
 $gitignoreTemplate = Join-Path $Root 'templates/customer/.gitignore'
 $moduleTemplate = Join-Path $Root 'templates/module/README.md'
 $moduleGitignoreTemplate = Join-Path $Root 'templates/module/.gitignore'
@@ -145,6 +146,18 @@ if (-not (Test-Path $customerReadmePath)) {
     Write-Template `
         -TemplatePath $readmeTemplate `
         -TargetPath $customerReadmePath `
+        -Tokens @{
+            CUSTOMER_CODE = $customerEntry.code
+            CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
+            MODULE_LIST = $moduleList
+        }
+}
+
+$customerAgentsPath = Join-Path $customerRoot 'AGENTS.md'
+if (-not (Test-Path $customerAgentsPath)) {
+    Write-Template `
+        -TemplatePath $agentsTemplate `
+        -TargetPath $customerAgentsPath `
         -Tokens @{
             CUSTOMER_CODE = $customerEntry.code
             CUSTOMER_DISPLAY_NAME = $customerEntry.displayName
