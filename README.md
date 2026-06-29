@@ -14,6 +14,7 @@ This repository manages the Host-centered workflow for customer VM development.
 - `scripts`: workspace automation
 - `templates`: generated file templates
 - `config/customers.json`: customer registry
+- `config/policies/default_policy.json`: default action approval policy
 
 ## Default Workflow
 
@@ -26,3 +27,5 @@ This repository manages the Host-centered workflow for customer VM development.
 
 `release` is a generated artifact. It is not a standalone Git repository.
 The root repository ignores `customers/**`; customer workspace files are local/generated, while each module repository is committed and pushed independently.
+
+Generated customer workspaces include `AGENTS.md` boundary rules. Release packages include `manifest.json`, `release-notes.md`, and `validation-checklist.md` so validation and rollback evidence stay with the file package.

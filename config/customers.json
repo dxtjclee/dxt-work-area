@@ -11,24 +11,40 @@
       "code": "pulmuone",
       "displayName": "Pulmuone",
       "modules": ["awc", "bmide", "configurations", "customizations"],
+      "knowledgeNamespace": "pulmuone",
+      "memoryNamespace": "pulmuone",
+      "allowedActions": ["read_code", "search_code", "analyze_logs", "generate_patch", "run_tests", "export_release"],
+      "blockedActions": ["production_access", "production_server_command", "production_db_write", "secret_read_raw"],
       "launcher": "open-pulmuone.cmd"
     },
     {
       "code": "kkm",
       "displayName": "\uD55C\uAD6D\uCF5C\uB9C8 KKM",
       "modules": ["awc", "bmide", "configurations", "customizations"],
+      "knowledgeNamespace": "kkm",
+      "memoryNamespace": "kkm",
+      "allowedActions": ["read_code", "search_code", "analyze_logs", "generate_patch", "run_tests", "export_release"],
+      "blockedActions": ["production_access", "production_server_command", "production_db_write", "secret_read_raw"],
       "launcher": "open-kkm.cmd"
     },
     {
       "code": "viewworks",
       "displayName": "\uBDF0\uC6CD\uC2A4",
       "modules": ["awc", "bmide", "configurations", "customizations"],
+      "knowledgeNamespace": "viewworks",
+      "memoryNamespace": "viewworks",
+      "allowedActions": ["read_code", "search_code", "analyze_logs", "generate_patch", "run_tests", "export_release"],
+      "blockedActions": ["production_access", "production_server_command", "production_db_write", "secret_read_raw"],
       "launcher": "open-viewworks.cmd"
     },
     {
       "code": "lscable",
       "displayName": "LS\uC804\uC120 PLM",
       "modules": ["awc", "bmide", "configurations", "customizations"],
+      "knowledgeNamespace": "lscable",
+      "memoryNamespace": "lscable",
+      "allowedActions": ["read_code", "search_code", "analyze_logs", "generate_patch", "run_tests", "export_release"],
+      "blockedActions": ["production_access", "production_server_command", "production_db_write", "secret_read_raw"],
       "launcher": "open-lscable.cmd"
     }
   ]

@@ -77,6 +77,30 @@ try {
     Copy-Item -Path (Join-Path $Root 'scripts') -Destination (Join-Path $tempRoot 'scripts') -Recurse
     git -C $tempRoot init | Out-Null
 
+    $policyPath = Join-Path $tempRoot 'config\policies\default_policy.json'
+    if (-not (Test-Path $policyPath)) {
+        throw "Default policy config missing: $policyPath"
+    }
+
+    $policy = Get-Content -Path $policyPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($policy.levels.L6.defaultDecision -ne 'blocked') {
+        throw "Expected L6 policy default decision to be blocked."
+    }
+
+    $smokeConfig = Get-Content -Path (Join-Path $tempRoot 'config\customers.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $pulmuoneConfig = $smokeConfig.customers | Where-Object { $_.code -eq 'pulmuone' } | Select-Object -First 1
+    if ($pulmuoneConfig.knowledgeNamespace -ne 'pulmuone' -or $pulmuoneConfig.memoryNamespace -ne 'pulmuone') {
+        throw "Customer namespace metadata missing for pulmuone."
+    }
+
+    if (-not ($pulmuoneConfig.allowedActions -contains 'read_code')) {
+        throw "Expected pulmuone allowedActions to include read_code."
+    }
+
+    if (-not ($pulmuoneConfig.blockedActions -contains 'production_access')) {
+        throw "Expected pulmuone blockedActions to include production_access."
+    }
+
     Assert-GitIgnored -Root $tempRoot -RelativePath '.understand-anything/root-graph.json'
     Assert-GitIgnored -Root $tempRoot -RelativePath 'siemens/knowledge_base/.understand-anything/knowledge-graph.json'
 
@@ -157,6 +181,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     }
 
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot -InitializeGit
+
+    $customerAgentsPath = Join-Path $tempRoot 'customers\pulmuone\AGENTS.md'
+    if (-not (Test-Path $customerAgentsPath)) {
+        throw "Customer AGENTS.md was not generated: $customerAgentsPath"
+    }
+
+    $customerAgentsText = Get-Content -Path $customerAgentsPath -Raw -Encoding UTF8
+    if ($customerAgentsText -notmatch 'one customer workspace per Codex session') {
+        throw "Customer AGENTS.md does not include one-customer-per-session guidance."
+    }
 
     Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/README.md'
     Assert-GitIgnored -Root $tempRoot -RelativePath 'customers/pulmuone/.gitignore'
@@ -249,6 +283,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
         -BaseRef $baseTag `
         -TargetRef $targetTag `
         -Modules awc `
+        -TaskId 'TASK-SMOKE-001' `
+        -RequestedBy 'DXT Smoke Test' `
         -Root $tempRoot
 
     $manifestPath = Join-Path $tempRoot 'customers\pulmuone\release\smoke-release\manifest.json'
@@ -259,6 +295,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     $deletedFilesPath = Join-Path $tempRoot 'customers\pulmuone\release\smoke-release\modules\awc\deleted-files.txt'
     $knowledgeBasePath = Join-Path $tempRoot 'siemens\knowledge_base\teamcenter-overview.md'
     $releaseNotesPath = Join-Path $tempRoot 'customers\pulmuone\release\smoke-release\release-notes.md'
+    $validationChecklistPath = Join-Path $tempRoot 'customers\pulmuone\release\smoke-release\validation-checklist.md'
 
     if (-not (Test-Path $manifestPath)) {
         throw "manifest.json was not generated: $manifestPath"
@@ -338,6 +375,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
 
     if (-not (Test-Path $releaseNotesPath)) {
         throw "Release notes missing: $releaseNotesPath"
+    }
+
+    if (-not (Test-Path $validationChecklistPath)) {
+        throw "Validation checklist missing: $validationChecklistPath"
+    }
+
+    $validationChecklistText = Get-Content -Path $validationChecklistPath -Raw -Encoding UTF8
+    foreach ($expectedSection in @('Reproduction conditions', 'Impact scope', 'Test procedure', 'Rollback procedure')) {
+        if ($validationChecklistText -notmatch [regex]::Escape($expectedSection)) {
+            throw "Validation checklist missing section: $expectedSection"
+        }
+    }
+
+    if ($manifest.evidence.taskId -ne 'TASK-SMOKE-001') {
+        throw "Manifest evidence taskId mismatch: $($manifest.evidence.taskId)"
+    }
+
+    if ($manifest.evidence.requestedBy -ne 'DXT Smoke Test') {
+        throw "Manifest evidence requestedBy mismatch: $($manifest.evidence.requestedBy)"
+    }
+
+    if ($manifest.evidence.policyLevel -ne 'L3') {
+        throw "Manifest evidence policyLevel mismatch: $($manifest.evidence.policyLevel)"
+    }
+
+    if ($manifest.evidence.validationStatus -ne 'pending') {
+        throw "Manifest evidence validationStatus mismatch: $($manifest.evidence.validationStatus)"
     }
 
     $baseCommit = (git -C $awcRepo rev-parse $baseTag).Trim()

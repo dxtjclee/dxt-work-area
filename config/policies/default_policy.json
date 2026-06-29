@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "levels": {
+    "L0": {
+      "name": "answer_only",
+      "defaultDecision": "allowed",
+      "description": "Generate an answer without reading customer files or changing state."
+    },
+    "L1": {
+      "name": "document_ticket_log_search",
+      "defaultDecision": "allowed",
+      "description": "Read customer-scoped documents, tickets, and logs."
+    },
+    "L2": {
+      "name": "code_analysis",
+      "defaultDecision": "allowed",
+      "description": "Read and analyze code inside the active customer workspace."
+    },
+    "L3": {
+      "name": "patch_or_release_draft",
+      "defaultDecision": "allowed",
+      "description": "Create patch drafts, release packages, validation notes, or rollback notes."
+    },
+    "L4": {
+      "name": "test_execution",
+      "defaultDecision": "allowed",
+      "description": "Run local tests or compile checks inside the active customer workspace."
+    },
+    "L5": {
+      "name": "commit_or_pr",
+      "defaultDecision": "approval_required",
+      "description": "Create commits, tags, pushes, or pull requests."
+    },
+    "L6": {
+      "name": "production_change",
+      "defaultDecision": "blocked",
+      "description": "Run production commands, change production data, or directly deploy to operations."
+    }
+  },
+  "defaultBlockedActions": [
+    "production_access",
+    "production_server_command",
+    "production_db_write",
+    "secret_read_raw",
+    "cross_customer_memory_write"
+  ],
+  "memoryPolicy": {
+    "autoSave": false,
+    "saveDecision": "approval_required",
+    "forbiddenContent": [
+      "credentials",
+      "server_addresses",
+      "private_urls",
+      "certificates",
+      "account_data",
+      "unverified_root_cause"
+    ]
+  }
+}

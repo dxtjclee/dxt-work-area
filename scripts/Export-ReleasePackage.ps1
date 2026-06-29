@@ -12,6 +12,18 @@ param(
 
     [string[]]$Modules,
 
+    [string]$TaskId,
+
+    [string]$RequestedBy,
+
+    [ValidateSet('L0', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6')]
+    [string]$PolicyLevel = 'L3',
+
+    [ValidateSet('pending', 'passed', 'failed', 'not_applicable')]
+    [string]$ValidationStatus = 'pending',
+
+    [string]$ApprovedBy,
+
     [string]$Root
 )
 
@@ -316,6 +328,28 @@ function Copy-RepoFile {
     Copy-Item -LiteralPath $source -Destination $destination -Force
 }
 
+function Write-TokenizedFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$TemplatePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TargetPath,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Tokens
+    )
+
+    $content = Get-Content -Path $TemplatePath -Raw -Encoding UTF8
+    foreach ($entry in $Tokens.GetEnumerator()) {
+        $token = '{{' + $entry.Key + '}}'
+        $content = $content.Replace($token, [string]$entry.Value)
+    }
+
+    Set-Content -Path $TargetPath -Value $content -Encoding UTF8 -NoNewline
+}
+
 $configPath = Join-Path $Root 'config\customers.json'
 if (-not (Test-Path $configPath)) {
     throw "Missing config file: $configPath"
@@ -329,6 +363,14 @@ if (-not $entry) {
 
 Assert-PathSegmentNameSafe -Value $entry.code -FieldName 'Customer code'
 Assert-ReleaseNameSafe -ReleaseName $ReleaseName
+
+if ([string]::IsNullOrWhiteSpace($TaskId)) {
+    $TaskId = $ReleaseName
+}
+
+if ([string]::IsNullOrWhiteSpace($RequestedBy)) {
+    $RequestedBy = if ($env:USERNAME) { $env:USERNAME } else { 'unknown' }
+}
 
 if (-not $Modules -or $Modules.Count -eq 0) {
     $Modules = @($entry.modules)
@@ -382,6 +424,13 @@ $manifest = [ordered]@{
     createdAt = (Get-Date).ToString('o')
     baseRef = $BaseRef
     targetRef = $TargetRef
+    evidence = [ordered]@{
+        taskId = $TaskId
+        requestedBy = $RequestedBy
+        policyLevel = $PolicyLevel
+        validationStatus = $ValidationStatus
+        approvedBy = if ([string]::IsNullOrWhiteSpace($ApprovedBy)) { $null } else { $ApprovedBy }
+    }
     modules = @()
 }
 
@@ -489,6 +538,24 @@ try {
     $manifestPath = Join-Path $stagingRoot 'manifest.json'
     $manifest | ConvertTo-Json -Depth 20 | Set-Content -Path $manifestPath -Encoding UTF8
 
+    $validationTemplatePath = Join-Path $Root 'templates\release\validation-checklist.md'
+    if (-not (Test-Path $validationTemplatePath)) {
+        throw "Missing release validation template: $validationTemplatePath"
+    }
+
+    Write-TokenizedFile `
+        -TemplatePath $validationTemplatePath `
+        -TargetPath (Join-Path $stagingRoot 'validation-checklist.md') `
+        -Tokens @{
+            RELEASE_NAME = $ReleaseName
+            CUSTOMER_CODE = $entry.code
+            CUSTOMER_DISPLAY_NAME = $entry.displayName
+            TASK_ID = $TaskId
+            BASE_REF = $BaseRef
+            TARGET_REF = $TargetRef
+            POLICY_LEVEL = $PolicyLevel
+        }
+
     $releaseNotes = @"
 # $ReleaseName
 
@@ -496,6 +563,10 @@ try {
 - Base ref: $BaseRef
 - Target ref: $TargetRef
 - Created at: $($manifest.createdAt)
+- Task ID: $TaskId
+- Requested by: $RequestedBy
+- Policy level: $PolicyLevel
+- Validation status: $ValidationStatus
 "@
     Set-Content -Path (Join-Path $stagingRoot 'release-notes.md') -Value $releaseNotes -Encoding UTF8
     Move-Item -LiteralPath $stagingRoot -Destination $releaseRoot
