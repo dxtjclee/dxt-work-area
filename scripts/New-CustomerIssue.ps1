@@ -91,16 +91,22 @@ function New-UniqueIssueDirectory {
             $candidateName = '{0}-{1:d2}' -f $baseName, $index
         }
 
-        $candidate = Join-Path $IssuesPath $candidateName
+        $candidatePaths = @(
+            (Join-Path $IssuesPath $candidateName),
+            (Join-Path (Join-Path $IssuesPath 'closed') $candidateName),
+            (Join-Path (Join-Path $IssuesPath 'canceled') $candidateName)
+        )
+        if (@($candidatePaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+            continue
+        }
+
+        $candidate = $candidatePaths[0]
         try {
             New-Item -ItemType Directory -Path $candidate -ErrorAction Stop | Out-Null
             return $candidate
         }
         catch {
-            if (Test-Path -LiteralPath $candidate) {
-                continue
-            }
-
+            if (Test-Path -LiteralPath $candidate) { continue }
             throw
         }
     }
@@ -278,8 +284,10 @@ $customerRoot = Join-Path (Join-Path $Root 'customers') $customerEntry.code
 $issuesPath = Join-Path $customerRoot 'issues'
 $issueTempPath = Join-Path $issuesPath '_temp'
 $issueTemplatePath = Join-Path $issuesPath '_template'
+$issueClosedPath = Join-Path $issuesPath 'closed'
+$issueCanceledPath = Join-Path $issuesPath 'canceled'
 
-foreach ($dir in @($issuesPath, $issueTempPath, $issueTemplatePath)) {
+foreach ($dir in @($issuesPath, $issueTempPath, $issueTemplatePath, $issueClosedPath, $issueCanceledPath)) {
     if (-not (Test-Path $dir)) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }

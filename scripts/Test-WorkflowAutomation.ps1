@@ -566,6 +566,29 @@ Raw token ISSUE_TITLE must stay literal.
         -ExpectedText @('SendMail error', $issueWorklogText) `
         -Label 'Customer issue worklog'
 
+    $closeReason = 'Mail dispatch fix was validated.'
+    & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
+        -Customer pulmuone `
+        -Issue '2026-06-30-sendmail-error' `
+        -Status Closed `
+        -Reason $closeReason `
+        -Date '2026-07-11' `
+        -Root $tempRoot
+
+    $closedIssuePath = Join-Path $tempRoot 'customers\pulmuone\issues\closed\2026-06-30-sendmail-error'
+    if (Test-Path $createdIssuePath) {
+        throw "Closed issue remained in the active issue root: $createdIssuePath"
+    }
+    Assert-FileContains `
+        -Path (Join-Path $closedIssuePath 'README.md') `
+        -ExpectedText @('- Status: Closed', '- Processed: 2026-07-11', "- Reason: $closeReason") `
+        -Label 'Closed customer issue README'
+
+    $closedReadmeText = Get-Content -LiteralPath (Join-Path $closedIssuePath 'README.md') -Raw -Encoding UTF8
+    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Status:' -ExpectedCount 1 -Label 'Closed customer issue README'
+    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Processed:' -ExpectedCount 1 -Label 'Closed customer issue README'
+    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Reason:' -ExpectedCount 1 -Label 'Closed customer issue README'
+
     $secondIssueTempInputText = 'Second SendMail intake must use a suffixed folder.'
     Set-Content -Path $issueTempInputPath -Value $secondIssueTempInputText -Encoding UTF8 -NoNewline
     & (Join-Path $tempRoot 'scripts\New-CustomerIssue.ps1') `
@@ -598,28 +621,25 @@ Raw token ISSUE_TITLE must stay literal.
         throw "Customer issue temp folder was not emptied after duplicate issue creation: $issueTempPath"
     }
 
-    $closeReason = 'Mail dispatch fix was validated.'
     & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
         -Customer pulmuone `
-        -Issue '2026-06-30-sendmail-error' `
-        -Status Closed `
-        -Reason $closeReason `
+        -Issue '2026-06-30-sendmail-error-02' `
+        -Status Canceled `
+        -Reason 'Duplicate request was canceled.' `
         -Date '2026-07-11' `
         -Root $tempRoot
 
-    $closedIssuePath = Join-Path $tempRoot 'customers\pulmuone\issues\closed\2026-06-30-sendmail-error'
-    if (Test-Path $createdIssuePath) {
-        throw "Closed issue remained in the active issue root: $createdIssuePath"
-    }
-    Assert-FileContains `
-        -Path (Join-Path $closedIssuePath 'README.md') `
-        -ExpectedText @('- Status: Closed', '- Processed: 2026-07-11', "- Reason: $closeReason") `
-        -Label 'Closed customer issue README'
+    Set-Content -Path $issueTempInputPath -Value 'Third SendMail intake.' -Encoding UTF8 -NoNewline
+    & (Join-Path $tempRoot 'scripts\New-CustomerIssue.ps1') `
+        -Customer pulmuone `
+        -Summary 'SendMail error' `
+        -Root $tempRoot `
+        -Date '2026-06-30'
 
-    $closedReadmeText = Get-Content -LiteralPath (Join-Path $closedIssuePath 'README.md') -Raw -Encoding UTF8
-    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Status:' -ExpectedCount 1 -Label 'Closed customer issue README'
-    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Processed:' -ExpectedCount 1 -Label 'Closed customer issue README'
-    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Reason:' -ExpectedCount 1 -Label 'Closed customer issue README'
+    $thirdIssuePath = Join-Path $tempRoot 'customers\pulmuone\issues\2026-06-30-sendmail-error-03'
+    if (-not (Test-Path -LiteralPath $thirdIssuePath -PathType Container)) {
+        throw "Issue creation reused a name from closed or canceled archives: $thirdIssuePath"
+    }
 
     $cancelIssueName = '2026-07-01-canceled-smoke-issue'
     $cancelIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\$cancelIssueName"
