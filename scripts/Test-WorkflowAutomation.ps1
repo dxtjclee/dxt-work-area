@@ -586,6 +586,120 @@ Raw token ISSUE_TITLE must stay literal.
         throw "Customer issue temp folder was not emptied after duplicate issue creation: $issueTempPath"
     }
 
+    $closeReason = 'Mail dispatch fix was validated.'
+    & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
+        -Customer pulmuone `
+        -Issue '2026-06-30-sendmail-error' `
+        -Status Closed `
+        -Reason $closeReason `
+        -Date '2026-07-11' `
+        -Root $tempRoot
+
+    $closedIssuePath = Join-Path $tempRoot 'customers\pulmuone\issues\closed\2026-06-30-sendmail-error'
+    if (Test-Path $createdIssuePath) {
+        throw "Closed issue remained in the active issue root: $createdIssuePath"
+    }
+    Assert-FileContains `
+        -Path (Join-Path $closedIssuePath 'README.md') `
+        -ExpectedText @('- Status: Closed', '- Processed: 2026-07-11', "- Reason: $closeReason") `
+        -Label 'Closed customer issue README'
+
+    $closedReadmeText = Get-Content -LiteralPath (Join-Path $closedIssuePath 'README.md') -Raw -Encoding UTF8
+    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Status:' -ExpectedCount 1 -Label 'Closed customer issue README'
+    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Processed:' -ExpectedCount 1 -Label 'Closed customer issue README'
+    Assert-TextOccurrenceCount -Text $closedReadmeText -Needle '- Reason:' -ExpectedCount 1 -Label 'Closed customer issue README'
+
+    $cancelIssueName = '2026-07-01-canceled-smoke-issue'
+    $cancelIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\$cancelIssueName"
+    New-Item -ItemType Directory -Path $cancelIssuePath | Out-Null
+    @'
+# Canceled smoke issue
+
+- Customer: `pulmuone`
+- Created: `2026-07-01`
+- Status: Open
+'@ | Set-Content -LiteralPath (Join-Path $cancelIssuePath 'README.md') -Encoding UTF8 -NoNewline
+
+    & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
+        -Customer pulmuone `
+        -Issue $cancelIssueName `
+        -Status Canceled `
+        -Reason 'Request was withdrawn.' `
+        -Date '2026-07-11' `
+        -Root $tempRoot
+
+    $canceledIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\canceled\$cancelIssueName"
+    Assert-FileContains `
+        -Path (Join-Path $canceledIssuePath 'README.md') `
+        -ExpectedText @('- Status: Canceled', '- Processed: 2026-07-11', '- Reason: Request was withdrawn.') `
+        -Label 'Canceled customer issue README'
+
+    $invalidIssueName = '2026-07-02-invalid-transition'
+    $invalidIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\$invalidIssueName"
+    New-Item -ItemType Directory -Path $invalidIssuePath | Out-Null
+    "# Invalid transition`n`n- Status: Open`n" | Set-Content -LiteralPath (Join-Path $invalidIssuePath 'README.md') -Encoding UTF8 -NoNewline
+
+    Assert-CommandFails -Label 'issue status rejects empty reason' -ExpectedMessagePattern 'Reason is required' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $invalidIssueName -Status Closed -Reason ' ' -Root $tempRoot
+    }
+    Assert-CommandFails -Label 'issue status rejects invalid state' -ExpectedMessagePattern 'Status must be Closed or Canceled' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $invalidIssueName -Status Completed -Reason 'Invalid state test.' -Root $tempRoot
+    }
+    Assert-CommandFails -Label 'issue status rejects invalid date' -ExpectedMessagePattern 'Date must use yyyy-MM-dd' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $invalidIssueName -Status Closed -Reason 'Invalid date test.' -Date '2026-02-30' -Root $tempRoot
+    }
+    Assert-CommandFails -Label 'issue status rejects reserved issue name' -ExpectedMessagePattern 'reserved issue name' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue '_temp' -Status Closed -Reason 'Reserved name test.' -Root $tempRoot
+    }
+    Assert-CommandFails -Label 'issue status rejects archived issue' -ExpectedMessagePattern 'Active issue not found' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $cancelIssueName -Status Closed -Reason 'No reopen.' -Root $tempRoot
+    }
+    Assert-CommandFails -Label 'issue status rejects unsafe issue name' -ExpectedMessagePattern 'safe path segment' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue '..\escape' -Status Closed -Reason 'Unsafe path test.' -Root $tempRoot
+    }
+
+    if (-not (Test-Path -LiteralPath $invalidIssuePath -PathType Container)) {
+        throw 'Rejected transition removed the active issue fixture.'
+    }
+
+    $missingReadmeName = '2026-07-03-missing-readme'
+    New-Item -ItemType Directory -Path (Join-Path $tempRoot "customers\pulmuone\issues\$missingReadmeName") | Out-Null
+    Assert-CommandFails -Label 'issue status rejects missing README' -ExpectedMessagePattern 'Issue README missing' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $missingReadmeName -Status Closed -Reason 'Missing README test.' -Root $tempRoot
+    }
+
+    $duplicateName = '2026-07-04-duplicate-destination'
+    $duplicateActivePath = Join-Path $tempRoot "customers\pulmuone\issues\$duplicateName"
+    $duplicateClosedPath = Join-Path $tempRoot "customers\pulmuone\issues\closed\$duplicateName"
+    New-Item -ItemType Directory -Path $duplicateActivePath | Out-Null
+    New-Item -ItemType Directory -Path $duplicateClosedPath | Out-Null
+    "# Duplicate destination`n`n- Status: Open`n" | Set-Content -LiteralPath (Join-Path $duplicateActivePath 'README.md') -Encoding UTF8 -NoNewline
+    Assert-CommandFails -Label 'issue status rejects duplicate destination' -ExpectedMessagePattern 'destination already exists' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $duplicateName -Status Closed -Reason 'Duplicate destination test.' -Root $tempRoot
+    }
+    Assert-FileContains -Path (Join-Path $duplicateActivePath 'README.md') -ExpectedText @('- Status: Open') -Label 'Duplicate destination source README'
+
+    $rollbackName = '2026-07-05-transition-rollback'
+    $rollbackActivePath = Join-Path $tempRoot "customers\pulmuone\issues\$rollbackName"
+    New-Item -ItemType Directory -Path $rollbackActivePath | Out-Null
+    $rollbackReadmePath = Join-Path $rollbackActivePath 'README.md'
+    $rollbackLockPath = Join-Path $rollbackActivePath 'locked.log'
+    $rollbackReadme = "# Rollback transition`n`n- Status: Open`n"
+    Set-Content -LiteralPath $rollbackReadmePath -Value $rollbackReadme -Encoding UTF8 -NoNewline
+    Set-Content -LiteralPath $rollbackLockPath -Value 'lock move' -Encoding UTF8 -NoNewline
+    $lockStream = [System.IO.File]::Open($rollbackLockPath, 'Open', 'ReadWrite', 'None')
+    try {
+        Assert-CommandFails -Label 'issue transition restores README after move failure' -Command {
+            & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $rollbackName -Status Closed -Reason 'Rollback test.' -Root $tempRoot
+        }
+    }
+    finally {
+        $lockStream.Dispose()
+    }
+    if (-not (Test-Path -LiteralPath $rollbackActivePath -PathType Container)) { throw 'Failed transition did not retain the active issue.' }
+    $restoredRollbackReadme = Get-Content -LiteralPath $rollbackReadmePath -Raw -Encoding UTF8
+    if ($restoredRollbackReadme -ne $rollbackReadme) { throw 'Failed transition did not restore the original README.' }
+
     $koreanIssueTempInputText = 'Korean slug intake.'
     Set-Content -Path $issueTempInputPath -Value $koreanIssueTempInputText -Encoding UTF8 -NoNewline
     $koreanIssueSummary = [string]::Concat([char]0xBA54, [char]0xC77C, ' ', [char]0xC624, [char]0xB958)
