@@ -30,6 +30,7 @@ Desktop.ini
 .vscode/.ropeproject
 
 # Temporary files
+.worktrees/
 *.tmp
 *.bak
 *.orig
