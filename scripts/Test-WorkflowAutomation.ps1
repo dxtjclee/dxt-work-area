@@ -642,6 +642,9 @@ Raw token ISSUE_TITLE must stay literal.
     Assert-CommandFails -Label 'issue status rejects empty reason' -ExpectedMessagePattern 'Reason is required' -Command {
         & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $invalidIssueName -Status Closed -Reason ' ' -Root $tempRoot
     }
+    Assert-CommandFails -Label 'issue status rejects non-canonical casing' -ExpectedMessagePattern 'Status must be Closed or Canceled' -Command {
+        & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $invalidIssueName -Status closed -Reason 'Case-sensitive state test.' -Root $tempRoot
+    }
     Assert-CommandFails -Label 'issue status rejects invalid state' -ExpectedMessagePattern 'Status must be Closed or Canceled' -Command {
         & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') -Customer pulmuone -Issue $invalidIssueName -Status Completed -Reason 'Invalid state test.' -Root $tempRoot
     }

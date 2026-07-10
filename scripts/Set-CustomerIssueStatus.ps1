@@ -46,7 +46,7 @@ function Assert-SafePathSegment {
     }
 }
 
-if ($Status -notin @('Closed', 'Canceled')) {
+if ($Status -cnotin @('Closed', 'Canceled')) {
     throw "Status must be Closed or Canceled: $Status"
 }
 if ([string]::IsNullOrWhiteSpace($Reason)) { throw 'Reason is required.' }
