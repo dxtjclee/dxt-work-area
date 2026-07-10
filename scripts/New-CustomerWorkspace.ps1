@@ -36,7 +36,7 @@ function Write-Template {
     Set-Content -Path $TargetPath -Value $templateText -Encoding UTF8 -NoNewline
 }
 
-function Add-ManagedMarkdownSectionIfMissing {
+function Sync-ManagedMarkdownSection {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -52,27 +52,35 @@ function Add-ManagedMarkdownSectionIfMissing {
         [string]$Section
     )
 
-    if (-not (Test-Path $Path)) {
-        return
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    $existingText = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    $startCount = ([regex]::Matches($existingText, [regex]::Escape($StartMarker))).Count
+    $endCount = ([regex]::Matches($existingText, [regex]::Escape($EndMarker))).Count
+    if ($startCount -ne $endCount -or $startCount -gt 1) {
+        throw "Managed issue section markers are invalid: $Path"
     }
 
-    $existingText = Get-Content -Path $Path -Raw -Encoding UTF8
-    if ($existingText.Contains($StartMarker) -or $existingText.Contains($EndMarker)) {
-        return
-    }
-
-    $separator = ''
-    if ($existingText.Length -gt 0) {
-        if ($existingText -match "(\r\n|\n|\r)$") {
-            $separator = [Environment]::NewLine
+    $normalizedSection = $Section.Trim() + [Environment]::NewLine
+    if ($startCount -eq 1) {
+        $pattern = '(?s)' + [regex]::Escape($StartMarker) + '.*?' + [regex]::Escape($EndMarker) + '(\r?\n)?'
+        if (-not [regex]::IsMatch($existingText, $pattern)) {
+            throw "Managed issue section markers are invalid: $Path"
         }
-        else {
-            $separator = [Environment]::NewLine + [Environment]::NewLine
-        }
+        $updatedText = [regex]::Replace(
+            $existingText,
+            $pattern,
+            [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $normalizedSection },
+            1
+        )
+    }
+    else {
+        $separator = if ($existingText.Length -eq 0) { '' } elseif ($existingText -match '(\r\n|\n|\r)$') { [Environment]::NewLine } else { [Environment]::NewLine + [Environment]::NewLine }
+        $updatedText = $existingText + $separator + $normalizedSection
     }
 
-    $updatedText = $existingText + $separator + $Section.Trim() + [Environment]::NewLine
-    Set-Content -Path $Path -Value $updatedText -Encoding UTF8 -NoNewline
+    if ($updatedText -ne $existingText) {
+        Set-Content -LiteralPath $Path -Value $updatedText -Encoding UTF8 -NoNewline
+    }
 }
 
 function Move-LegacyCompletedIssues {
@@ -326,30 +334,27 @@ $issueIntakePhrase = [string]::Concat([char]0xC774, [char]0xC288, ' ', [char]0xB
 
 $managedIssueReadmeSection = @'
 <!-- DXT: issue-intake:start -->
-## Issue Intake
+## Issue Lifecycle
 
-- Put customer-provided issue files under `issues/_temp`.
-- Tell Codex `{{ISSUE_INTAKE_PHRASE}}` when the files are ready to convert into an issue.
-- The issue generator creates `issues/yyyy-MM-dd-<slug>/source`, moves the source files there, creates `evidence/` for analysis artifacts, and leaves `issues/_temp` empty.
-- Do not use status folders such as `open`, `waiting`, or `closed`; create issue folders directly under `issues`.
+- Put customer-provided issue files under `issues/_temp` and tell Codex `{{ISSUE_INTAKE_PHRASE}}`.
+- The issue generator keeps active issues directly under `issues` and uses `source/` and `evidence/` inside each issue.
+- Completed issues move to `issues/closed`; canceled issues move to `issues/canceled`.
+- Do not reopen archived issues. Start follow-up work as a new issue through `_temp`.
 <!-- DXT: issue-intake:end -->
 '@
 $managedIssueReadmeSection = $managedIssueReadmeSection.Replace('{{ISSUE_INTAKE_PHRASE}}', $issueIntakePhrase)
 
 $managedIssueAgentsSection = @'
 <!-- DXT: issue-intake:start -->
-## Issue Intake
+## Issue Lifecycle
 
-When the user says `{{ISSUE_INTAKE_PHRASE}}`:
-
-- Inspect `issues/_temp` for customer-provided files.
-- Summarize and analyze the source files before creating the issue.
-- Call the root `scripts/New-CustomerIssue.ps1` with the customer code, summary, and any request, analysis, or worklog text.
-- Create a direct issue folder under `issues`, move source files into `source/`, create or use `evidence/`, and leave `issues/_temp` empty.
-- Do not use status folders such as `open`, `waiting`, or `closed`.
+- For intake, inspect `issues/_temp`, summarize the files, and call `scripts/New-CustomerIssue.ps1`.
+- Keep active issues directly under `issues`.
+- For completion, call `scripts/Set-CustomerIssueStatus.ps1` with `-Status Closed` and a non-empty `-Reason`.
+- For cancellation, call the same script with `-Status Canceled` and a non-empty `-Reason`.
+- Do not reopen or reclassify archived issues. Put required source material in `_temp` and create a new issue for follow-up work.
 <!-- DXT: issue-intake:end -->
 '@
-$managedIssueAgentsSection = $managedIssueAgentsSection.Replace('{{ISSUE_INTAKE_PHRASE}}', $issueIntakePhrase)
 
 $customerReadmePath = Join-Path $customerRoot 'README.md'
 if (-not (Test-Path $customerReadmePath)) {
@@ -363,7 +368,7 @@ if (-not (Test-Path $customerReadmePath)) {
             ISSUE_INTAKE_PHRASE = $issueIntakePhrase
         }
 }
-Add-ManagedMarkdownSectionIfMissing `
+Sync-ManagedMarkdownSection `
     -Path $customerReadmePath `
     -StartMarker $managedIssueIntakeStartMarker `
     -EndMarker $managedIssueIntakeEndMarker `
@@ -381,7 +386,7 @@ if (-not (Test-Path $customerAgentsPath)) {
             ISSUE_INTAKE_PHRASE = $issueIntakePhrase
         }
 }
-Add-ManagedMarkdownSectionIfMissing `
+Sync-ManagedMarkdownSection `
     -Path $customerAgentsPath `
     -StartMarker $managedIssueIntakeStartMarker `
     -EndMarker $managedIssueIntakeEndMarker `

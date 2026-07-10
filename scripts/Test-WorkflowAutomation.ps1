@@ -403,6 +403,39 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
 
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot -InitializeGit
 
+    $managedIssueIntakeStartMarker = '<!-- DXT: issue-intake:start -->'
+    $managedIssueIntakeEndMarker = '<!-- DXT: issue-intake:end -->'
+    $customerReadmePath = Join-Path $tempRoot 'customers\pulmuone\README.md'
+    $generatedCustomerReadme = Get-Content -LiteralPath $customerReadmePath -Raw -Encoding UTF8
+    $invalidMarkerCases = @(
+        @{
+            Label = 'unbalanced managed issue markers'
+            Text = $generatedCustomerReadme.Replace($managedIssueIntakeEndMarker, '')
+        },
+        @{
+            Label = 'duplicate managed issue markers'
+            Text = $generatedCustomerReadme + [Environment]::NewLine + $generatedCustomerReadme
+        },
+        @{
+            Label = 'reversed managed issue markers'
+            Text = $generatedCustomerReadme.Replace($managedIssueIntakeStartMarker, 'DXT_MANAGED_START').Replace($managedIssueIntakeEndMarker, $managedIssueIntakeStartMarker).Replace('DXT_MANAGED_START', $managedIssueIntakeEndMarker)
+        }
+    )
+    foreach ($invalidMarkerCase in $invalidMarkerCases) {
+        Set-Content -LiteralPath $customerReadmePath -Value $invalidMarkerCase.Text -Encoding UTF8 -NoNewline
+        Assert-CommandFails `
+            -Label $invalidMarkerCase.Label `
+            -ExpectedMessagePattern 'Managed issue section markers are invalid' `
+            -Command {
+                & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+            }
+        $readmeAfterRejectedSync = Get-Content -LiteralPath $customerReadmePath -Raw -Encoding UTF8
+        if ($readmeAfterRejectedSync -ne $invalidMarkerCase.Text) {
+            throw "Rejected managed issue section synchronization changed malformed content: $customerReadmePath"
+        }
+    }
+    Set-Content -LiteralPath $customerReadmePath -Value $generatedCustomerReadme -Encoding UTF8 -NoNewline
+
     $customerAgentsPath = Join-Path $tempRoot 'customers\pulmuone\AGENTS.md'
     if (-not (Test-Path $customerAgentsPath)) {
         throw "Customer AGENTS.md was not generated: $customerAgentsPath"
@@ -413,15 +446,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
         throw "Customer AGENTS.md does not include one-customer-per-session guidance."
     }
 
-    $generatedIssueIntakePhrase = [string]::Concat([char]0xC774, [char]0xC288, ' ', [char]0xB9CC, [char]0xB4E4, [char]0xC5B4, [char]0xC918)
-    $customerReadmePath = Join-Path $tempRoot 'customers\pulmuone\README.md'
+    $readmeIssueIntakeExpectedText = @(
+        'issues/_temp',
+        'issues/closed',
+        'issues/canceled',
+        'active issues directly under `issues`',
+        'new issue through `_temp`'
+    )
+    $agentsIssueIntakeExpectedText = @(
+        'scripts/New-CustomerIssue.ps1',
+        'scripts/Set-CustomerIssueStatus.ps1',
+        '-Status Closed',
+        '-Status Canceled',
+        '-Reason',
+        'Do not reopen'
+    )
     Assert-FileContains `
         -Path $customerReadmePath `
-        -ExpectedText @('issues/_temp', $generatedIssueIntakePhrase, 'issues/yyyy-MM-dd-<slug>/source', 'evidence/', 'Do not use status folders') `
+        -ExpectedText $readmeIssueIntakeExpectedText `
         -Label 'Generated customer README issue intake section'
     Assert-FileContains `
         -Path $customerAgentsPath `
-        -ExpectedText @('issues/_temp', $generatedIssueIntakePhrase, 'scripts/New-CustomerIssue.ps1', 'source/', 'evidence/', 'Do not use status folders') `
+        -ExpectedText $agentsIssueIntakeExpectedText `
         -Label 'Generated customer AGENTS issue intake section'
 
     $issueTempPath = Join-Path $tempRoot 'customers\pulmuone\issues\_temp'
@@ -837,8 +883,19 @@ Raw token ISSUE_TITLE must stay literal.
     $customerIssueRequestTemplatePath = Join-Path $tempRoot 'customers\pulmuone\issues\_template\request.md'
     $customerIssueAnalysisTemplatePath = Join-Path $tempRoot 'customers\pulmuone\issues\_template\analysis.md'
     $bmideReadmePath = Join-Path $tempRoot 'customers\pulmuone\repo\bmide\README.md'
-    $customCustomerReadme = 'Custom customer README must be preserved.'
-    $customCustomerAgents = 'Custom customer AGENTS must be preserved.'
+    $customCustomerReadmeBefore = 'Custom customer README before managed content must be preserved.'
+    $customCustomerReadmeAfter = 'Custom customer README after managed content must be preserved.'
+    $customCustomerAgentsBefore = 'Custom customer AGENTS before managed content must be preserved.'
+    $customCustomerAgentsAfter = 'Custom customer AGENTS after managed content must be preserved.'
+    $staleManagedIssueSection = @"
+$managedIssueIntakeStartMarker
+## Issue Intake
+
+- Do not use status folders such as ``closed``.
+$managedIssueIntakeEndMarker
+"@
+    $customCustomerReadme = $customCustomerReadmeBefore + [Environment]::NewLine + $staleManagedIssueSection + [Environment]::NewLine + $customCustomerReadmeAfter
+    $customCustomerAgents = $customCustomerAgentsBefore + [Environment]::NewLine + $staleManagedIssueSection + [Environment]::NewLine + $customCustomerAgentsAfter
     $customCustomerGitignore = 'custom-generated-ignore-rule'
     $customCustomerTasks = '{"version":"2.0.0","tasks":[]}'
     $customIssueRequestTemplate = "# Customer-specific request template`n`nKeep this customized intake shape."
@@ -851,47 +908,42 @@ Raw token ISSUE_TITLE must stay literal.
     Set-Content -Path $customerIssueRequestTemplatePath -Value $customIssueRequestTemplate -Encoding UTF8
     Remove-Item -Path $customerIssueAnalysisTemplatePath
     Set-Content -Path $bmideReadmePath -Value $customReadme -Encoding UTF8
+    $customerReadmeBeforeManagedSync = Get-Content -LiteralPath $customerReadmePath -Raw -Encoding UTF8
+    $customerAgentsBeforeManagedSync = Get-Content -LiteralPath $customerAgentsPath -Raw -Encoding UTF8
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
-
-    $managedIssueIntakeStartMarker = '<!-- DXT: issue-intake:start -->'
-    $managedIssueIntakeEndMarker = '<!-- DXT: issue-intake:end -->'
-    $issueIntakePhrase = [string]::Concat([char]0xC774, [char]0xC288, ' ', [char]0xB9CC, [char]0xB4E4, [char]0xC5B4, [char]0xC918)
-
-    $readmeIssueIntakeExpectedText = @(
-        $managedIssueIntakeStartMarker,
-        $managedIssueIntakeEndMarker,
-        'issues/_temp',
-        $issueIntakePhrase,
-        'issues/yyyy-MM-dd-<slug>/source',
-        'evidence/',
-        'Do not use status folders'
-    )
-    $agentsIssueIntakeExpectedText = @(
-        $managedIssueIntakeStartMarker,
-        $managedIssueIntakeEndMarker,
-        'issues/_temp',
-        $issueIntakePhrase,
-        'scripts/New-CustomerIssue.ps1',
-        'source/',
-        'evidence/',
-        'Do not use status folders'
-    )
 
     $actualCustomerReadme = Assert-ManagedIssueIntakeSection `
         -Path $customerReadmePath `
         -ExpectedText $readmeIssueIntakeExpectedText `
         -Label 'Backfilled customer README managed issue intake section'
-    if ($actualCustomerReadme -notmatch [regex]::Escape($customCustomerReadme)) {
-        throw "Existing customer README custom content was not preserved: $customerReadmePath"
+    $managedIssueSectionPattern = '(?s)^(?<Prefix>.*?)' + [regex]::Escape($managedIssueIntakeStartMarker) + '.*?' + [regex]::Escape($managedIssueIntakeEndMarker) + '(?<Suffix>.*)$'
+    $expectedCustomerReadmeParts = [regex]::Match($customerReadmeBeforeManagedSync, $managedIssueSectionPattern)
+    $actualCustomerReadmeParts = [regex]::Match($actualCustomerReadme, $managedIssueSectionPattern)
+    if (-not $actualCustomerReadmeParts.Success -or
+        $actualCustomerReadmeParts.Groups['Prefix'].Value -cne $expectedCustomerReadmeParts.Groups['Prefix'].Value -or
+        $actualCustomerReadmeParts.Groups['Suffix'].Value -cne $expectedCustomerReadmeParts.Groups['Suffix'].Value) {
+        throw "Existing customer README content outside the managed section was not preserved exactly: $customerReadmePath"
     }
+    if ($actualCustomerReadme -match 'Do not use status folders') {
+        throw "Existing customer README managed issue content was not synchronized: $customerReadmePath"
+    }
+    $actualCustomerReadmeBytes = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($customerReadmePath))
 
     $actualCustomerAgents = Assert-ManagedIssueIntakeSection `
         -Path $customerAgentsPath `
         -ExpectedText $agentsIssueIntakeExpectedText `
         -Label 'Backfilled customer AGENTS managed issue intake section'
-    if ($actualCustomerAgents -notmatch [regex]::Escape($customCustomerAgents)) {
-        throw "Existing customer AGENTS custom content was not preserved: $customerAgentsPath"
+    $expectedCustomerAgentsParts = [regex]::Match($customerAgentsBeforeManagedSync, $managedIssueSectionPattern)
+    $actualCustomerAgentsParts = [regex]::Match($actualCustomerAgents, $managedIssueSectionPattern)
+    if (-not $actualCustomerAgentsParts.Success -or
+        $actualCustomerAgentsParts.Groups['Prefix'].Value -cne $expectedCustomerAgentsParts.Groups['Prefix'].Value -or
+        $actualCustomerAgentsParts.Groups['Suffix'].Value -cne $expectedCustomerAgentsParts.Groups['Suffix'].Value) {
+        throw "Existing customer AGENTS content outside the managed section was not preserved exactly: $customerAgentsPath"
     }
+    if ($actualCustomerAgents -match 'Do not use status folders') {
+        throw "Existing customer AGENTS managed issue content was not synchronized: $customerAgentsPath"
+    }
+    $actualCustomerAgentsBytes = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($customerAgentsPath))
 
     $legacyCompletedName = '2026-06-29-legacy-completed'
     $legacyCompletedPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyCompletedName"
@@ -1062,6 +1114,9 @@ Raw token ISSUE_TITLE must stay literal.
     if ($readmeAfterSecondBackfill -ne $actualCustomerReadme) {
         throw "Customer README managed issue intake section was duplicated or changed unexpectedly: $customerReadmePath"
     }
+    if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($customerReadmePath)) -cne $actualCustomerReadmeBytes) {
+        throw "Second workspace generation changed customer README bytes: $customerReadmePath"
+    }
 
     $agentsAfterSecondBackfill = Assert-ManagedIssueIntakeSection `
         -Path $customerAgentsPath `
@@ -1069,6 +1124,9 @@ Raw token ISSUE_TITLE must stay literal.
         -Label 'Idempotent customer AGENTS managed issue intake section'
     if ($agentsAfterSecondBackfill -ne $actualCustomerAgents) {
         throw "Customer AGENTS managed issue intake section was duplicated or changed unexpectedly: $customerAgentsPath"
+    }
+    if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($customerAgentsPath)) -cne $actualCustomerAgentsBytes) {
+        throw "Second workspace generation changed customer AGENTS bytes: $customerAgentsPath"
     }
 
     $actualCustomerGitignore = (Get-Content -Path $customerGitignorePath -Raw -Encoding UTF8).Trim()

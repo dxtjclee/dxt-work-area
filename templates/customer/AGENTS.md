@@ -10,13 +10,11 @@
 - For release work, create evidence with changed files, deleted files, validation status, and rollback notes before VM or operations handoff.
 
 <!-- DXT: issue-intake:start -->
-## Issue Intake
+## Issue Lifecycle
 
-When the user says `{{ISSUE_INTAKE_PHRASE}}`:
-
-- Inspect `issues/_temp` for customer-provided files.
-- Summarize and analyze the source files before creating the issue.
-- Call the root `scripts/New-CustomerIssue.ps1` with the customer code, summary, and any request, analysis, or worklog text.
-- Create a direct issue folder under `issues`, move source files into `source/`, create or use `evidence/`, and leave `issues/_temp` empty.
-- Do not use status folders such as `open`, `waiting`, or `closed`.
+- For intake, inspect `issues/_temp`, summarize the files, and call `scripts/New-CustomerIssue.ps1`.
+- Keep active issues directly under `issues`.
+- For completion, call `scripts/Set-CustomerIssueStatus.ps1` with `-Status Closed` and a non-empty `-Reason`.
+- For cancellation, call the same script with `-Status Canceled` and a non-empty `-Reason`.
+- Do not reopen or reclassify archived issues. Put required source material in `_temp` and create a new issue for follow-up work.
 <!-- DXT: issue-intake:end -->

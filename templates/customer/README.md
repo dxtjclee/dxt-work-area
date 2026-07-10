@@ -16,12 +16,12 @@ Customer code: `{{CUSTOMER_CODE}}`
 - Do not edit source directly inside the VM except for emergency recovery.
 
 <!-- DXT: issue-intake:start -->
-## Issue Intake
+## Issue Lifecycle
 
-- Put customer-provided issue files under `issues/_temp`.
-- Tell Codex `{{ISSUE_INTAKE_PHRASE}}` when the files are ready to convert into an issue.
-- The issue generator creates `issues/yyyy-MM-dd-<slug>/source`, moves the source files there, creates `evidence/` for analysis artifacts, and leaves `issues/_temp` empty.
-- Do not use status folders such as `open`, `waiting`, or `closed`; create issue folders directly under `issues`.
+- Put customer-provided issue files under `issues/_temp` and tell Codex `{{ISSUE_INTAKE_PHRASE}}`.
+- The issue generator keeps active issues directly under `issues` and uses `source/` and `evidence/` inside each issue.
+- Completed issues move to `issues/closed`; canceled issues move to `issues/canceled`.
+- Do not reopen archived issues. Start follow-up work as a new issue through `_temp`.
 <!-- DXT: issue-intake:end -->
 
 ## VM Workflow
