@@ -432,6 +432,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     if (-not (Test-Path $issueTemplatePath)) {
         throw "Customer issue template folder was not generated: $issueTemplatePath"
     }
+    foreach ($archiveFolder in @('closed', 'canceled')) {
+        $archivePath = Join-Path $tempRoot "customers\pulmuone\issues\$archiveFolder"
+        if (-not (Test-Path -LiteralPath $archivePath -PathType Container)) {
+            throw "Customer issue archive folder was not generated: $archivePath"
+        }
+    }
+    foreach ($unsupportedFolder in @('open', 'waiting')) {
+        $unsupportedPath = Join-Path $tempRoot "customers\pulmuone\issues\$unsupportedFolder"
+        if (Test-Path -LiteralPath $unsupportedPath) {
+            throw "Unsupported issue status folder was generated: $unsupportedPath"
+        }
+    }
     foreach ($templateFile in @('README.md', 'request.md', 'analysis.md', 'worklog.md')) {
         $path = Join-Path $issueTemplatePath $templateFile
         if (-not (Test-Path $path)) {
@@ -861,14 +873,167 @@ Raw token ISSUE_TITLE must stay literal.
         throw "Existing customer AGENTS custom content was not preserved: $customerAgentsPath"
     }
 
-    foreach ($statusFolder in @('open', 'waiting', 'closed')) {
-        $statusFolderPath = Join-Path (Join-Path $tempRoot 'customers\pulmuone\issues') $statusFolder
-        if (Test-Path $statusFolderPath) {
-            throw "Customer issue status folder should not be generated: $statusFolderPath"
+    $legacyCompletedName = '2026-06-29-legacy-completed'
+    $legacyCompletedPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyCompletedName"
+    New-Item -ItemType Directory -Path $legacyCompletedPath | Out-Null
+    "# Legacy completed`n`n- Status: Completed`n`n## Resolution`n`nVerified.`n" |
+        Set-Content -LiteralPath (Join-Path $legacyCompletedPath 'README.md') -Encoding UTF8 -NoNewline
+
+    $legacyOpenName = '2026-06-29-legacy-open'
+    $legacyOpenPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyOpenName"
+    New-Item -ItemType Directory -Path $legacyOpenPath | Out-Null
+    "# Legacy open`n`n- Status: Open`n" |
+        Set-Content -LiteralPath (Join-Path $legacyOpenPath 'README.md') -Encoding UTF8 -NoNewline
+
+    $legacyMissingStatusName = '2026-06-29-legacy-missing-status'
+    $legacyMissingStatusPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyMissingStatusName"
+    New-Item -ItemType Directory -Path $legacyMissingStatusPath | Out-Null
+    "# Legacy missing status`n`nNo status metadata.`n" |
+        Set-Content -LiteralPath (Join-Path $legacyMissingStatusPath 'README.md') -Encoding UTF8 -NoNewline
+
+    $legacyOtherStatusName = '2026-06-29-legacy-other-status'
+    $legacyOtherStatusPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyOtherStatusName"
+    New-Item -ItemType Directory -Path $legacyOtherStatusPath | Out-Null
+    "# Legacy other status`n`n- Status: Waiting`n" |
+        Set-Content -LiteralPath (Join-Path $legacyOtherStatusPath 'README.md') -Encoding UTF8 -NoNewline
+
+    $legacyCaseVariantName = '2026-06-29-legacy-case-variant'
+    $legacyCaseVariantPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyCaseVariantName"
+    New-Item -ItemType Directory -Path $legacyCaseVariantPath | Out-Null
+    "# Legacy case variant`n`n- Status: completed`n" |
+        Set-Content -LiteralPath (Join-Path $legacyCaseVariantPath 'README.md') -Encoding UTF8 -NoNewline
+
+    $legacyMissingReadmeName = '2026-06-29-legacy-missing-readme'
+    $legacyMissingReadmePath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyMissingReadmeName"
+    New-Item -ItemType Directory -Path $legacyMissingReadmePath | Out-Null
+
+    & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+
+    $migratedCompletedPath = Join-Path $tempRoot "customers\pulmuone\issues\closed\$legacyCompletedName"
+    if (Test-Path -LiteralPath $legacyCompletedPath) { throw 'Legacy completed issue remained active.' }
+    Assert-FileContains `
+        -Path (Join-Path $migratedCompletedPath 'README.md') `
+        -ExpectedText @('- Status: Closed', '## Resolution', 'Verified.') `
+        -Label 'Migrated legacy issue README'
+    $migratedReadme = Get-Content -LiteralPath (Join-Path $migratedCompletedPath 'README.md') -Raw -Encoding UTF8
+    if ($migratedReadme -match '(?m)^- Status:\s*Completed\s*$') {
+        throw 'Legacy completed migration retained the Completed status.'
+    }
+    if ($migratedReadme -match '(?m)^- (Processed|Reason):') {
+        throw 'Legacy completed migration invented processing metadata.'
+    }
+
+    foreach ($untouchedPath in @($legacyOpenPath, $legacyMissingStatusPath, $legacyOtherStatusPath, $legacyCaseVariantPath, $legacyMissingReadmePath)) {
+        if (-not (Test-Path -LiteralPath $untouchedPath -PathType Container)) {
+            throw "Legacy migration moved an issue without Completed status: $untouchedPath"
+        }
+    }
+    Assert-FileContains -Path (Join-Path $legacyOpenPath 'README.md') -ExpectedText @('- Status: Open') -Label 'Legacy open README'
+    Assert-FileContains -Path (Join-Path $legacyOtherStatusPath 'README.md') -ExpectedText @('- Status: Waiting') -Label 'Legacy other-status README'
+    Assert-FileContains -Path (Join-Path $legacyCaseVariantPath 'README.md') -ExpectedText @('- Status: completed') -Label 'Legacy case-variant README'
+
+    $writeFailureName = '2026-06-29-legacy-write-failure'
+    $writeFailurePath = Join-Path $tempRoot "customers\pulmuone\issues\$writeFailureName"
+    $writeFailureReadmePath = Join-Path $writeFailurePath 'README.md'
+    $writeFailureOriginalReadme = "# Legacy write failure`n`n- Status: Completed`n`nPreserve this content.`n"
+    New-Item -ItemType Directory -Path $writeFailurePath | Out-Null
+    Set-Content -LiteralPath $writeFailureReadmePath -Value $writeFailureOriginalReadme -Encoding UTF8 -NoNewline
+
+    function Set-Content {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$LiteralPath,
+
+            [Parameter(Mandatory)]
+            [object]$Value,
+
+            [string]$Encoding,
+
+            [switch]$NoNewline
+        )
+
+        Microsoft.PowerShell.Management\Set-Content `
+            -LiteralPath $LiteralPath `
+            -Value $Value `
+            -Encoding $Encoding `
+            -NoNewline:$NoNewline
+        if ($LiteralPath -eq $writeFailureReadmePath -and ([string]$Value) -match '(?m)^- Status: Closed\r?$') {
+            throw 'Simulated README write failure.'
         }
     }
 
+    try {
+        Assert-CommandFails -Label 'legacy migration rolls back README write failure' -ExpectedMessagePattern 'Simulated README write failure' -Command {
+            & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath Function:\Set-Content
+    }
+
+    $writeFailureReadmeAfterRollback = Get-Content -LiteralPath $writeFailureReadmePath -Raw -Encoding UTF8
+    if ($writeFailureReadmeAfterRollback -ne $writeFailureOriginalReadme) {
+        throw 'Legacy migration did not restore the original README after a write failure.'
+    }
+    if (-not (Test-Path -LiteralPath $writeFailurePath -PathType Container)) {
+        throw 'Legacy migration moved the issue after a README write failure.'
+    }
+    Remove-Item -LiteralPath $writeFailurePath -Recurse
+
+    $moveFailureName = '2026-06-29-legacy-move-failure'
+    $moveFailurePath = Join-Path $tempRoot "customers\pulmuone\issues\$moveFailureName"
+    $moveFailureReadmePath = Join-Path $moveFailurePath 'README.md'
+    $moveFailureOriginalReadme = "# Legacy move failure`n`n- Status: Completed`n`nPreserve this content too.`n"
+    New-Item -ItemType Directory -Path $moveFailurePath | Out-Null
+    Set-Content -LiteralPath $moveFailureReadmePath -Value $moveFailureOriginalReadme -Encoding UTF8 -NoNewline
+
+    function Move-Item {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$LiteralPath,
+
+            [Parameter(Mandatory)]
+            [string]$Destination
+        )
+
+        Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -ErrorAction Stop
+        if ($LiteralPath -eq $moveFailurePath) {
+            throw 'Simulated post-move failure.'
+        }
+    }
+
+    try {
+        Assert-CommandFails -Label 'legacy migration rolls back post-move failure' -ExpectedMessagePattern 'Simulated post-move failure' -Command {
+            & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath Function:\Move-Item
+    }
+
+    $moveFailureDestinationPath = Join-Path $tempRoot "customers\pulmuone\issues\closed\$moveFailureName"
+    if (-not (Test-Path -LiteralPath $moveFailurePath -PathType Container)) {
+        throw 'Legacy migration did not restore the issue directory after a post-move failure.'
+    }
+    if (Test-Path -LiteralPath $moveFailureDestinationPath) {
+        throw 'Legacy migration left an archive destination after a post-move failure.'
+    }
+    $moveFailureReadmeAfterRollback = Get-Content -LiteralPath $moveFailureReadmePath -Raw -Encoding UTF8
+    if ($moveFailureReadmeAfterRollback -ne $moveFailureOriginalReadme) {
+        throw 'Legacy migration did not restore the original README after a post-move failure.'
+    }
+    Remove-Item -LiteralPath $moveFailurePath -Recurse
+
     & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+    if (-not (Test-Path -LiteralPath $migratedCompletedPath -PathType Container)) {
+        throw 'Second workspace generation changed the migrated issue.'
+    }
+    $migratedReadmeAfterSecondRun = Get-Content -LiteralPath (Join-Path $migratedCompletedPath 'README.md') -Raw -Encoding UTF8
+    if ($migratedReadmeAfterSecondRun -ne $migratedReadme) {
+        throw 'Second workspace generation changed the migrated issue README.'
+    }
 
     $readmeAfterSecondBackfill = Assert-ManagedIssueIntakeSection `
         -Path $customerReadmePath `

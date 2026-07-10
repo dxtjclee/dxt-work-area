@@ -75,6 +75,66 @@ function Add-ManagedMarkdownSectionIfMissing {
     Set-Content -Path $Path -Value $updatedText -Encoding UTF8 -NoNewline
 }
 
+function Move-LegacyCompletedIssues {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$IssuesPath
+    )
+
+    $closedPath = Join-Path $IssuesPath 'closed'
+    $reserved = @('_temp', '_template', 'closed', 'canceled')
+    [regex]$completedStatusPattern = '(?m)^- Status: Completed\r?$'
+    foreach ($issueDirectory in @(Get-ChildItem -LiteralPath $IssuesPath -Directory -Force)) {
+        if ($issueDirectory.Name -in $reserved) {
+            continue
+        }
+
+        $readmePath = Join-Path $issueDirectory.FullName 'README.md'
+        if (-not (Test-Path -LiteralPath $readmePath -PathType Leaf)) {
+            continue
+        }
+
+        $originalReadme = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
+        if (-not $completedStatusPattern.IsMatch($originalReadme)) {
+            continue
+        }
+
+        $destinationPath = Join-Path $closedPath $issueDirectory.Name
+        if (Test-Path -LiteralPath $destinationPath) {
+            throw "Legacy issue archive destination already exists: $destinationPath"
+        }
+
+        $updatedReadme = $completedStatusPattern.Replace($originalReadme, '- Status: Closed', 1)
+        try {
+            Set-Content -LiteralPath $readmePath -Value $updatedReadme -Encoding UTF8 -NoNewline
+            Move-Item -LiteralPath $issueDirectory.FullName -Destination $destinationPath -ErrorAction Stop
+        }
+        catch {
+            $originalError = $_
+            $rollbackErrors = New-Object System.Collections.Generic.List[string]
+
+            if ((Test-Path -LiteralPath $destinationPath -PathType Container) -and -not (Test-Path -LiteralPath $issueDirectory.FullName)) {
+                try { Move-Item -LiteralPath $destinationPath -Destination $issueDirectory.FullName -ErrorAction Stop }
+                catch { [void]$rollbackErrors.Add("Failed to restore legacy issue directory: $($_.Exception.Message)") }
+            }
+
+            foreach ($rollbackRoot in @($issueDirectory.FullName, $destinationPath)) {
+                $rollbackReadmePath = Join-Path $rollbackRoot 'README.md'
+                if (Test-Path -LiteralPath $rollbackReadmePath -PathType Leaf) {
+                    try { Set-Content -LiteralPath $rollbackReadmePath -Value $originalReadme -Encoding UTF8 -NoNewline }
+                    catch { [void]$rollbackErrors.Add("Failed to restore legacy issue README: $($_.Exception.Message)") }
+                }
+            }
+
+            if ($rollbackErrors.Count -gt 0) {
+                throw "Legacy issue migration failed and rollback was incomplete. Original error: $($originalError.Exception.Message)$([Environment]::NewLine)$([string]::Join([Environment]::NewLine, $rollbackErrors))"
+            }
+            throw $originalError
+        }
+    }
+}
+
 function Sync-CodexTaskTemplate {
     [CmdletBinding()]
     param(
@@ -245,6 +305,8 @@ $requiredDirs = @(
     (Join-Path $customerRoot 'issues'),
     (Join-Path $customerRoot 'issues/_temp'),
     (Join-Path $customerRoot 'issues/_template'),
+    (Join-Path $customerRoot 'issues/closed'),
+    (Join-Path $customerRoot 'issues/canceled'),
     (Join-Path $customerRoot '.vscode')
 )
 
@@ -253,6 +315,9 @@ foreach ($dir in $requiredDirs) {
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
     }
 }
+
+$issuesPath = Join-Path $customerRoot 'issues'
+Move-LegacyCompletedIssues -IssuesPath $issuesPath
 
 $moduleList = ($moduleNames | ForEach-Object { "- $_" }) -join [Environment]::NewLine
 $managedIssueIntakeStartMarker = '<!-- DXT: issue-intake:start -->'
