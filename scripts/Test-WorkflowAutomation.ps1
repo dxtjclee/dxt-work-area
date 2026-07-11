@@ -512,6 +512,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
         'issues/closed',
         'issues/canceled',
         'active issues directly under `issues`',
+        'scripts/Set-CustomerIssueStatus.ps1',
+        '-Status Closed',
+        '-Status Canceled',
+        'non-empty `-Reason`',
+        'Do not reopen or reclassify',
         'new issue through `_temp`'
     )
     $agentsIssueIntakeExpectedText = @(
@@ -520,8 +525,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
         '-Status Closed',
         '-Status Canceled',
         '-Reason',
-        'Do not reopen'
+        'Do not reopen or reclassify'
     )
+    Assert-FileContains `
+        -Path (Join-Path $Root 'README.md') `
+        -ExpectedText @(
+            'scripts/Set-CustomerIssueStatus.ps1',
+            '-Status Closed',
+            '-Status Canceled',
+            'non-empty reason',
+            'Archived issues are not reopened or reclassified'
+        ) `
+        -Label 'Root issue lifecycle documentation'
     Assert-FileContains `
         -Path $customerReadmePath `
         -ExpectedText $readmeIssueIntakeExpectedText `
@@ -773,6 +788,31 @@ Raw token ISSUE_TITLE must stay literal.
         -ExpectedText @('- Status: Canceled', '- Processed: 2026-07-11', '- Reason: Request was withdrawn.') `
         -Label 'Canceled customer issue README'
 
+    $staleMetadataIssueName = '2026-07-01-stale-disposition-metadata'
+    $staleMetadataIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\$staleMetadataIssueName"
+    $staleMetadataOriginalReadme = "# Stale disposition metadata`n`n- Customer: ``pulmuone```n- Status: Open`n- Processed: 2026-01-01`n- Reason: This stale metadata must be replaced.`n`n## Analysis`n`n- Reason: This body-level reason bullet must be preserved exactly.`n"
+    $staleMetadataExpectedReadme = "# Stale disposition metadata`n`n- Customer: ``pulmuone```n- Status: Closed`n- Processed: 2026-07-11`n- Reason: Current disposition reason.`n`n## Analysis`n`n- Reason: This body-level reason bullet must be preserved exactly.`n"
+    New-Item -ItemType Directory -Path $staleMetadataIssuePath | Out-Null
+    Set-Content -LiteralPath (Join-Path $staleMetadataIssuePath 'README.md') -Value $staleMetadataOriginalReadme -Encoding UTF8 -NoNewline
+
+    & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
+        -Customer pulmuone `
+        -Issue $staleMetadataIssueName `
+        -Status Closed `
+        -Reason 'Current disposition reason.' `
+        -Date '2026-07-11' `
+        -Root $tempRoot
+
+    $staleMetadataClosedReadmePath = Join-Path $tempRoot "customers\pulmuone\issues\closed\$staleMetadataIssueName\README.md"
+    $staleMetadataClosedReadme = Get-Content -LiteralPath $staleMetadataClosedReadmePath -Raw -Encoding UTF8
+    if ($staleMetadataClosedReadme -cne $staleMetadataExpectedReadme) {
+        throw 'Issue transition did not restrict disposition replacement to the initial metadata block or preserve the README body exactly.'
+    }
+    $canonicalDispositionPattern = [regex]'(?m)^- Status: Closed\r?\n- Processed: 2026-07-11\r?\n- Reason: Current disposition reason\.$'
+    if ($canonicalDispositionPattern.Matches($staleMetadataClosedReadme).Count -ne 1) {
+        throw 'Issue transition did not produce exactly one canonical disposition block.'
+    }
+
     $invalidIssueName = '2026-07-02-invalid-transition'
     $invalidIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\$invalidIssueName"
     New-Item -ItemType Directory -Path $invalidIssuePath | Out-Null
@@ -802,6 +842,49 @@ Raw token ISSUE_TITLE must stay literal.
 
     if (-not (Test-Path -LiteralPath $invalidIssuePath -PathType Container)) {
         throw 'Rejected transition removed the active issue fixture.'
+    }
+
+    $statusValidationRoot = Join-Path $tempRoot 'status-validation-root'
+    $statusValidationConfigPath = Join-Path $statusValidationRoot 'config'
+    $statusValidationIssuesPath = Join-Path $statusValidationRoot 'customers\pulmuone\issues'
+    New-Item -ItemType Directory -Path $statusValidationConfigPath -Force | Out-Null
+    New-Item -ItemType Directory -Path $statusValidationIssuesPath -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $tempRoot 'config\customers.json') -Destination (Join-Path $statusValidationConfigPath 'customers.json')
+
+    $invalidSourceStatusFixtures = @(
+        @{ Name = '2026-07-02-lowercase-open'; Label = 'lowercase Open status'; Readme = "# Lowercase status`n`n- Status: open`n" },
+        @{ Name = '2026-07-02-mixed-case-open'; Label = 'mixed-case Open status'; Readme = "# Mixed-case status`n`n- Status: OpEn`n" },
+        @{ Name = '2026-07-02-split-open'; Label = 'split-line Open status'; Readme = "# Split status`n`n- Status:`nOpen`n" },
+        @{ Name = '2026-07-02-duplicate-open'; Label = 'duplicate Open status metadata'; Readme = "# Duplicate status`n`n- Status: Open`n- Status: Open`n" }
+    )
+    foreach ($invalidSourceStatusFixture in $invalidSourceStatusFixtures) {
+        $invalidSourceStatusPath = Join-Path $statusValidationIssuesPath $invalidSourceStatusFixture.Name
+        $invalidSourceStatusReadmePath = Join-Path $invalidSourceStatusPath 'README.md'
+        New-Item -ItemType Directory -Path $invalidSourceStatusPath | Out-Null
+        Set-Content -LiteralPath $invalidSourceStatusReadmePath -Value $invalidSourceStatusFixture.Readme -Encoding UTF8 -NoNewline
+        $invalidSourceStatusBytes = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($invalidSourceStatusReadmePath))
+
+        Assert-CommandFails `
+            -Label "issue status rejects $($invalidSourceStatusFixture.Label)" `
+            -ExpectedMessagePattern 'exactly one canonical Open line' `
+            -Command {
+                & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
+                    -Customer pulmuone `
+                    -Issue $invalidSourceStatusFixture.Name `
+                    -Status Closed `
+                    -Reason 'Invalid source metadata test.' `
+                    -Root $statusValidationRoot
+            }
+
+        if (-not (Test-Path -LiteralPath $invalidSourceStatusPath -PathType Container)) {
+            throw "Rejected $($invalidSourceStatusFixture.Label) transition removed the active issue."
+        }
+        if (Test-Path -LiteralPath (Join-Path $statusValidationIssuesPath 'closed')) {
+            throw "Rejected $($invalidSourceStatusFixture.Label) transition created the archive directory before README validation completed."
+        }
+        if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($invalidSourceStatusReadmePath)) -cne $invalidSourceStatusBytes) {
+            throw "Rejected $($invalidSourceStatusFixture.Label) transition changed the README."
+        }
     }
 
     $missingReadmeName = '2026-07-03-missing-readme'
@@ -841,6 +924,70 @@ Raw token ISSUE_TITLE must stay literal.
     if (-not (Test-Path -LiteralPath $rollbackActivePath -PathType Container)) { throw 'Failed transition did not retain the active issue.' }
     $restoredRollbackReadme = Get-Content -LiteralPath $rollbackReadmePath -Raw -Encoding UTF8
     if ($restoredRollbackReadme -ne $rollbackReadme) { throw 'Failed transition did not restore the original README.' }
+
+    $writeThenThrowName = '2026-07-06-transition-write-then-throw'
+    $writeThenThrowActivePath = Join-Path $tempRoot "customers\pulmuone\issues\$writeThenThrowName"
+    $writeThenThrowDestinationPath = Join-Path $tempRoot "customers\pulmuone\issues\closed\$writeThenThrowName"
+    $writeThenThrowReadmePath = Join-Path $writeThenThrowActivePath 'README.md'
+    $writeThenThrowOriginalReadme = "# Write-then-throw rollback`r`n`r`n- Status: Open`r`n`r`nPreserve these exact bytes.`r`n"
+    New-Item -ItemType Directory -Path $writeThenThrowActivePath | Out-Null
+    Set-Content -LiteralPath $writeThenThrowReadmePath -Value $writeThenThrowOriginalReadme -Encoding UTF8 -NoNewline
+    $writeThenThrowOriginalBytes = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($writeThenThrowReadmePath))
+
+    function Set-Content {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$LiteralPath,
+
+            [Parameter(Mandatory)]
+            [object]$Value,
+
+            [string]$Encoding,
+
+            [switch]$NoNewline
+        )
+
+        Microsoft.PowerShell.Management\Set-Content `
+            -LiteralPath $LiteralPath `
+            -Value $Value `
+            -Encoding $Encoding `
+            -NoNewline:$NoNewline
+        if ($LiteralPath -eq $writeThenThrowReadmePath -and ([string]$Value) -match '(?m)^- Status: Closed\r?$') {
+            throw 'Simulated transition README write failure after mutation.'
+        }
+    }
+
+    try {
+        Assert-CommandFails `
+            -Label 'issue transition restores README after write mutates then throws' `
+            -ExpectedMessagePattern 'Simulated transition README write failure after mutation' `
+            -Command {
+                & (Join-Path $tempRoot 'scripts\Set-CustomerIssueStatus.ps1') `
+                    -Customer pulmuone `
+                    -Issue $writeThenThrowName `
+                    -Status Closed `
+                    -Reason 'Write failure rollback test.' `
+                    -Root $tempRoot
+            }
+    }
+    finally {
+        Remove-Item -LiteralPath Function:\Set-Content
+    }
+
+    if (-not (Test-Path -LiteralPath $writeThenThrowActivePath -PathType Container)) {
+        throw 'Write-then-throw transition did not retain the active issue.'
+    }
+    if (Test-Path -LiteralPath $writeThenThrowDestinationPath) {
+        throw 'Write-then-throw transition left an archive destination.'
+    }
+    $writeThenThrowReadmeAfterRollback = Get-Content -LiteralPath $writeThenThrowReadmePath -Raw -Encoding UTF8
+    if ($writeThenThrowReadmeAfterRollback -cne $writeThenThrowOriginalReadme) {
+        throw 'Write-then-throw transition did not restore the original README content.'
+    }
+    if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($writeThenThrowReadmePath)) -cne $writeThenThrowOriginalBytes) {
+        throw 'Write-then-throw transition did not restore the original README bytes.'
+    }
 
     $koreanIssueTempInputText = 'Korean slug intake.'
     Set-Content -Path $issueTempInputPath -Value $koreanIssueTempInputText -Encoding UTF8 -NoNewline
@@ -1008,9 +1155,9 @@ $managedIssueIntakeEndMarker
 
     $legacyCompletedName = '2026-06-29-legacy-completed'
     $legacyCompletedPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyCompletedName"
+    $legacyCompletedOriginalReadme = "# Legacy completed`n`n- Status: Completed`n`n## Resolution`n`nVerified.`n"
     New-Item -ItemType Directory -Path $legacyCompletedPath | Out-Null
-    "# Legacy completed`n`n- Status: Completed`n`n## Resolution`n`nVerified.`n" |
-        Set-Content -LiteralPath (Join-Path $legacyCompletedPath 'README.md') -Encoding UTF8 -NoNewline
+    Set-Content -LiteralPath (Join-Path $legacyCompletedPath 'README.md') -Value $legacyCompletedOriginalReadme -Encoding UTF8 -NoNewline
 
     $legacyOpenName = '2026-06-29-legacy-open'
     $legacyOpenPath = Join-Path $tempRoot "customers\pulmuone\issues\$legacyOpenName"
@@ -1049,6 +1196,10 @@ $managedIssueIntakeEndMarker
         -ExpectedText @('- Status: Closed', '## Resolution', 'Verified.') `
         -Label 'Migrated legacy issue README'
     $migratedReadme = Get-Content -LiteralPath (Join-Path $migratedCompletedPath 'README.md') -Raw -Encoding UTF8
+    $expectedMigratedReadme = $legacyCompletedOriginalReadme.Replace('- Status: Completed', '- Status: Closed')
+    if ($migratedReadme -cne $expectedMigratedReadme) {
+        throw 'Legacy completed migration changed README content beyond the exact status line.'
+    }
     if ($migratedReadme -match '(?m)^- Status:\s*Completed\s*$') {
         throw 'Legacy completed migration retained the Completed status.'
     }

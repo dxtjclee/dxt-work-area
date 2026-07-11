@@ -75,33 +75,33 @@ if (-not (Test-Path -LiteralPath $sourcePath -PathType Container)) { throw "Acti
 
 $archiveName = if ($Status -eq 'Closed') { 'closed' } else { 'canceled' }
 $archivePath = Join-Path $issuesPath $archiveName
-if (-not (Test-Path -LiteralPath $archivePath -PathType Container)) {
-    New-Item -ItemType Directory -Path $archivePath -Force | Out-Null
-}
 $destinationPath = Join-Path $archivePath $Issue
 if (Test-Path -LiteralPath $destinationPath) { throw "Archive destination already exists: $destinationPath" }
 
 $readmePath = Join-Path $sourcePath 'README.md'
 if (-not (Test-Path -LiteralPath $readmePath -PathType Leaf)) { throw "Issue README missing: $readmePath" }
+$originalReadmeBytes = [System.IO.File]::ReadAllBytes($readmePath)
 $originalReadme = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
-if ($originalReadme -notmatch '(?m)^- Status:\s*Open\s*$') {
-    throw "Active issue status must be Open: $readmePath"
+$openStatusPattern = [regex]'(?m)^- Status: Open\r?$'
+if ($openStatusPattern.Matches($originalReadme).Count -ne 1) {
+    throw "Active issue README must contain exactly one canonical Open line: $readmePath"
+}
+
+if (-not (Test-Path -LiteralPath $archivePath -PathType Container)) {
+    New-Item -ItemType Directory -Path $archivePath -Force | Out-Null
 }
 
 $newline = if ($originalReadme.Contains("`r`n")) { "`r`n" } else { "`n" }
 $metadata = "- Status: $Status${newline}- Processed: $Date${newline}- Reason: $($Reason.Trim())"
-$updatedReadme = [regex]::Replace($originalReadme, '(?m)^- (Processed|Reason):[^\r\n]*(\r?\n)?', '')
-$updatedReadme = [regex]::Replace(
-    $updatedReadme,
-    '(?m)^- Status:\s*Open\s*$',
+$dispositionMetadataPattern = [regex]'(?m)^- Status: Open\r?$(?:\r?\n- (?:Processed|Reason):[^\r\n]*)*'
+$updatedReadme = $dispositionMetadataPattern.Replace(
+    $originalReadme,
     [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $metadata },
     1
 )
 
-$readmeUpdated = $false
 try {
     Set-Content -LiteralPath $readmePath -Value $updatedReadme -Encoding UTF8 -NoNewline
-    $readmeUpdated = $true
     Move-Item -LiteralPath $sourcePath -Destination $destinationPath -ErrorAction Stop
     Write-Output ("Issue {0}: {1}" -f $Status.ToLowerInvariant(), $destinationPath)
 }
@@ -114,9 +114,21 @@ catch {
         catch { [void]$rollbackErrors.Add("Failed to restore issue directory: $($_.Exception.Message)") }
     }
 
-    if ($readmeUpdated -and (Test-Path -LiteralPath $sourcePath -PathType Container)) {
-        try { Set-Content -LiteralPath (Join-Path $sourcePath 'README.md') -Value $originalReadme -Encoding UTF8 -NoNewline }
+    $rollbackRoot = if (Test-Path -LiteralPath $sourcePath -PathType Container) {
+        $sourcePath
+    }
+    elseif (Test-Path -LiteralPath $destinationPath -PathType Container) {
+        $destinationPath
+    }
+    else {
+        $null
+    }
+    if ($rollbackRoot) {
+        try { [System.IO.File]::WriteAllBytes((Join-Path $rollbackRoot 'README.md'), $originalReadmeBytes) }
         catch { [void]$rollbackErrors.Add("Failed to restore issue README: $($_.Exception.Message)") }
+    }
+    else {
+        [void]$rollbackErrors.Add('Failed to restore issue README: no surviving issue directory was found.')
     }
 
     if ($rollbackErrors.Count -gt 0) {

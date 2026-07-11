@@ -21,7 +21,8 @@ Customer code: `{{CUSTOMER_CODE}}`
 - Put customer-provided issue files under `issues/_temp` and tell Codex `{{ISSUE_INTAKE_PHRASE}}`.
 - The issue generator keeps active issues directly under `issues` and uses `source/` and `evidence/` inside each issue.
 - Completed issues move to `issues/closed`; canceled issues move to `issues/canceled`.
-- Do not reopen archived issues. Start follow-up work as a new issue through `_temp`.
+- Complete or cancel an issue with `scripts/Set-CustomerIssueStatus.ps1`, `-Status Closed` or `-Status Canceled`, and a non-empty `-Reason`.
+- Do not reopen or reclassify archived issues. Start follow-up work as a new issue through `_temp`.
 <!-- DXT: issue-intake:end -->
 
 ## VM Workflow
