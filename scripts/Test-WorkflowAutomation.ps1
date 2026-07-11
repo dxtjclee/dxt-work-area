@@ -406,7 +406,60 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     $managedIssueIntakeStartMarker = '<!-- DXT: issue-intake:start -->'
     $managedIssueIntakeEndMarker = '<!-- DXT: issue-intake:end -->'
     $customerReadmePath = Join-Path $tempRoot 'customers\pulmuone\README.md'
+    $customerAgentsPath = Join-Path $tempRoot 'customers\pulmuone\AGENTS.md'
     $generatedCustomerReadme = Get-Content -LiteralPath $customerReadmePath -Raw -Encoding UTF8
+    $generatedCustomerAgents = Get-Content -LiteralPath $customerAgentsPath -Raw -Encoding UTF8
+    $managedIssueSectionPattern = '(?s)' + [regex]::Escape($managedIssueIntakeStartMarker) + '.*?' + [regex]::Escape($managedIssueIntakeEndMarker)
+    $generatedIssueIntakePhrase = [string]::Concat([char]0xC774, [char]0xC288, ' ', [char]0xB9CC, [char]0xB4E4, [char]0xC5B4, [char]0xC918)
+    $customerReadmeTemplateText = Get-Content -LiteralPath (Join-Path $tempRoot 'templates\customer\README.md') -Raw -Encoding UTF8
+    $customerAgentsTemplateText = Get-Content -LiteralPath (Join-Path $tempRoot 'templates\customer\AGENTS.md') -Raw -Encoding UTF8
+    $canonicalReadmeIssueSection = [regex]::Match($customerReadmeTemplateText, $managedIssueSectionPattern).Value.Replace('{{ISSUE_INTAKE_PHRASE}}', $generatedIssueIntakePhrase)
+    $canonicalAgentsIssueSection = [regex]::Match($customerAgentsTemplateText, $managedIssueSectionPattern).Value
+
+    $markerFreeReadmeContent = 'Marker-free custom customer README must be preserved exactly.'
+    $markerFreeAgentsContent = 'Marker-free custom customer AGENTS must be preserved exactly.'
+    Set-Content -LiteralPath $customerReadmePath -Value $markerFreeReadmeContent -Encoding UTF8 -NoNewline
+    Set-Content -LiteralPath $customerAgentsPath -Value $markerFreeAgentsContent -Encoding UTF8 -NoNewline
+    & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+
+    $markerFreeFixtures = @(
+        @{
+            Path = $customerReadmePath
+            Label = 'Marker-free customer README append synchronization'
+            CustomContent = $markerFreeReadmeContent
+            CanonicalSection = $canonicalReadmeIssueSection
+        },
+        @{
+            Path = $customerAgentsPath
+            Label = 'Marker-free customer AGENTS append synchronization'
+            CustomContent = $markerFreeAgentsContent
+            CanonicalSection = $canonicalAgentsIssueSection
+        }
+    )
+    foreach ($markerFreeFixture in $markerFreeFixtures) {
+        $markerFreeTextAfterAppend = Get-Content -LiteralPath $markerFreeFixture.Path -Raw -Encoding UTF8
+        if ($markerFreeTextAfterAppend.Length -lt $markerFreeFixture.CustomContent.Length -or
+            [string]::CompareOrdinal($markerFreeTextAfterAppend.Substring(0, $markerFreeFixture.CustomContent.Length), $markerFreeFixture.CustomContent) -ne 0) {
+            throw "$($markerFreeFixture.Label) did not preserve custom content."
+        }
+        Assert-TextOccurrenceCount -Text $markerFreeTextAfterAppend -Needle $managedIssueIntakeStartMarker -ExpectedCount 1 -Label $markerFreeFixture.Label
+        Assert-TextOccurrenceCount -Text $markerFreeTextAfterAppend -Needle $managedIssueIntakeEndMarker -ExpectedCount 1 -Label $markerFreeFixture.Label
+        $markerFreeCanonicalSection = [regex]::Match($markerFreeTextAfterAppend, $managedIssueSectionPattern).Value
+        if ($markerFreeCanonicalSection -cne $markerFreeFixture.CanonicalSection) {
+            throw "$($markerFreeFixture.Label) did not append the exact canonical lifecycle section."
+        }
+        $markerFreeFixture.BytesAfterAppend = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($markerFreeFixture.Path))
+    }
+
+    & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+    foreach ($markerFreeFixture in $markerFreeFixtures) {
+        if ([Convert]::ToBase64String([System.IO.File]::ReadAllBytes($markerFreeFixture.Path)) -cne $markerFreeFixture.BytesAfterAppend) {
+            throw "Second workspace generation changed $($markerFreeFixture.Label) bytes."
+        }
+    }
+    Set-Content -LiteralPath $customerReadmePath -Value $generatedCustomerReadme -Encoding UTF8 -NoNewline
+    Set-Content -LiteralPath $customerAgentsPath -Value $generatedCustomerAgents -Encoding UTF8 -NoNewline
+
     $invalidMarkerCases = @(
         @{
             Label = 'unbalanced managed issue markers'
@@ -436,7 +489,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Open-CustomerWorkspace
     }
     Set-Content -LiteralPath $customerReadmePath -Value $generatedCustomerReadme -Encoding UTF8 -NoNewline
 
-    $customerAgentsPath = Join-Path $tempRoot 'customers\pulmuone\AGENTS.md'
+    $caseOnlyCustomerReadme = $generatedCustomerReadme.Replace('## Issue Lifecycle', '## issue Lifecycle')
+    Set-Content -LiteralPath $customerReadmePath -Value $caseOnlyCustomerReadme -Encoding UTF8 -NoNewline
+    & (Join-Path $tempRoot 'scripts\New-CustomerWorkspace.ps1') -Customer pulmuone -Root $tempRoot
+    $customerReadmeAfterCaseSync = Get-Content -LiteralPath $customerReadmePath -Raw -Encoding UTF8
+    $caseSynchronizedReadmeSection = [regex]::Match($customerReadmeAfterCaseSync, $managedIssueSectionPattern).Value
+    if ($caseSynchronizedReadmeSection -cne $canonicalReadmeIssueSection) {
+        throw 'Customer README case-only stale lifecycle section was not rewritten to the exact canonical section.'
+    }
+
     if (-not (Test-Path $customerAgentsPath)) {
         throw "Customer AGENTS.md was not generated: $customerAgentsPath"
     }

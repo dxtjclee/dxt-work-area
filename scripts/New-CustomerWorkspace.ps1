@@ -78,7 +78,7 @@ function Sync-ManagedMarkdownSection {
         $updatedText = $existingText + $separator + $normalizedSection
     }
 
-    if ($updatedText -ne $existingText) {
+    if ($updatedText -cne $existingText) {
         Set-Content -LiteralPath $Path -Value $updatedText -Encoding UTF8 -NoNewline
     }
 }
