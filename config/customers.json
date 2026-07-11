@@ -46,6 +46,16 @@
       "allowedActions": ["read_code", "search_code", "analyze_logs", "generate_patch", "run_tests", "export_release"],
       "blockedActions": ["production_access", "production_server_command", "production_db_write", "secret_read_raw"],
       "launcher": "open-lscable.cmd"
+    },
+    {
+      "code": "vatech",
+      "displayName": "\uBC14\uD14D",
+      "modules": ["awc", "bmide", "configurations", "customizations"],
+      "knowledgeNamespace": "vatech",
+      "memoryNamespace": "vatech",
+      "allowedActions": ["read_code", "search_code", "analyze_logs", "generate_patch", "run_tests", "export_release"],
+      "blockedActions": ["production_access", "production_server_command", "production_db_write", "secret_read_raw"],
+      "launcher": "open-vatech.cmd"
     }
   ]
 }

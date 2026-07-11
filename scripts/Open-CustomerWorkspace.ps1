@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)]
     [string]$Customer,
 
-    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    [string]$Root = (Resolve-Path (Join-Path (& { if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path } }) '..')).Path
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,9 +32,16 @@ if (-not (Test-Path $customerRoot)) {
     throw "Customer workspace not found: $customerRoot"
 }
 
-$codeCommand = Get-Command code -ErrorAction SilentlyContinue
+$codeCommand = Get-Command code.cmd -ErrorAction SilentlyContinue
 if (-not $codeCommand) {
-    throw "VSCode command 'code' was not found in PATH."
+    $codeCommand = Get-Command code -ErrorAction SilentlyContinue
 }
 
-code $customerRoot
+if (-not $codeCommand) {
+    throw "VSCode command 'code.cmd' or 'code' was not found in PATH."
+}
+
+& $codeCommand.Source $customerRoot
+if ($LASTEXITCODE -ne 0) {
+    throw "VSCode command failed with exit code $LASTEXITCODE."
+}
