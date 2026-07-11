@@ -790,8 +790,8 @@ Raw token ISSUE_TITLE must stay literal.
 
     $staleMetadataIssueName = '2026-07-01-stale-disposition-metadata'
     $staleMetadataIssuePath = Join-Path $tempRoot "customers\pulmuone\issues\$staleMetadataIssueName"
-    $staleMetadataOriginalReadme = "# Stale disposition metadata`n`n- Customer: ``pulmuone```n- Status: Open`n- Processed: 2026-01-01`n- Reason: This stale metadata must be replaced.`n`n## Analysis`n`n- Reason: This body-level reason bullet must be preserved exactly.`n"
-    $staleMetadataExpectedReadme = "# Stale disposition metadata`n`n- Customer: ``pulmuone```n- Status: Closed`n- Processed: 2026-07-11`n- Reason: Current disposition reason.`n`n## Analysis`n`n- Reason: This body-level reason bullet must be preserved exactly.`n"
+    $staleMetadataOriginalReadme = "# Stale disposition metadata`n`n- Customer: ``pulmuone```n- Status: Open`n- Source files: ``source/```n- Processed: 2026-01-01`n- Reason: This stale metadata must be replaced.`n`n## Analysis`n`n- Reason: This body-level reason bullet must be preserved exactly.`n- Processed: This body-level processed bullet must be preserved exactly.`n"
+    $staleMetadataExpectedReadme = "# Stale disposition metadata`n`n- Customer: ``pulmuone```n- Status: Closed`n- Processed: 2026-07-11`n- Reason: Current disposition reason.`n- Source files: ``source/```n`n## Analysis`n`n- Reason: This body-level reason bullet must be preserved exactly.`n- Processed: This body-level processed bullet must be preserved exactly.`n"
     New-Item -ItemType Directory -Path $staleMetadataIssuePath | Out-Null
     Set-Content -LiteralPath (Join-Path $staleMetadataIssuePath 'README.md') -Value $staleMetadataOriginalReadme -Encoding UTF8 -NoNewline
 

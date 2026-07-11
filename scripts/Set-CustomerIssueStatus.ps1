@@ -82,8 +82,19 @@ $readmePath = Join-Path $sourcePath 'README.md'
 if (-not (Test-Path -LiteralPath $readmePath -PathType Leaf)) { throw "Issue README missing: $readmePath" }
 $originalReadmeBytes = [System.IO.File]::ReadAllBytes($readmePath)
 $originalReadme = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
+$firstSectionPattern = [regex]'(?m)^## '
+$firstSectionMatch = $firstSectionPattern.Match($originalReadme)
+if ($firstSectionMatch.Success) {
+    $readmePreamble = $originalReadme.Substring(0, $firstSectionMatch.Index)
+    $readmeBody = $originalReadme.Substring($firstSectionMatch.Index)
+}
+else {
+    $readmePreamble = $originalReadme
+    $readmeBody = ''
+}
+
 $openStatusPattern = [regex]'(?m)^- Status: Open\r?$'
-if ($openStatusPattern.Matches($originalReadme).Count -ne 1) {
+if ($openStatusPattern.Matches($readmePreamble).Count -ne 1) {
     throw "Active issue README must contain exactly one canonical Open line: $readmePath"
 }
 
@@ -93,12 +104,14 @@ if (-not (Test-Path -LiteralPath $archivePath -PathType Container)) {
 
 $newline = if ($originalReadme.Contains("`r`n")) { "`r`n" } else { "`n" }
 $metadata = "- Status: $Status${newline}- Processed: $Date${newline}- Reason: $($Reason.Trim())"
-$dispositionMetadataPattern = [regex]'(?m)^- Status: Open\r?$(?:\r?\n- (?:Processed|Reason):[^\r\n]*)*'
-$updatedReadme = $dispositionMetadataPattern.Replace(
-    $originalReadme,
+$staleDispositionPattern = [regex]'(?m)^- (?:Processed|Reason):[^\r\n]*(?:\r?\n)?'
+$updatedPreamble = $staleDispositionPattern.Replace($readmePreamble, '')
+$updatedPreamble = $openStatusPattern.Replace(
+    $updatedPreamble,
     [System.Text.RegularExpressions.MatchEvaluator]{ param($match) $metadata },
     1
 )
+$updatedReadme = $updatedPreamble + $readmeBody
 
 try {
     Set-Content -LiteralPath $readmePath -Value $updatedReadme -Encoding UTF8 -NoNewline
